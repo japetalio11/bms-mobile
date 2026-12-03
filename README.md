@@ -1,46 +1,75 @@
-# Welcome to your HeroUI Native app 👋
+# Birth Monitoring System — Mobile App (`bms-mobile`)
 
-This is an [Expo](https://expo.dev) project preconfigured with
-[HeroUI Native](https://heroui.com/docs/native), [Uniwind](https://docs.uniwind.dev)
-(Tailwind CSS for React Native), and [Expo Router](https://docs.expo.dev/router/introduction)
-with a bottom-tab layout.
+React Native / Expo mobile companion app for the **Birth Monitoring System (BMS)**, designed for expectant mothers and community health workers with offline-first support.
 
-## Get started
+## Overview
 
-1. Install dependencies
+The mobile application connects mothers and healthcare workers to the Birth Monitoring System ecosystem, providing:
+
+- **Maternal Journey & History**: Access prenatal checkup timelines, vital signs, laboratory screenings, prescriptions, and pregnancy history.
+- **Medical Records & EHR**: View and upload medical records with local file caching and offline document viewing.
+- **QR Code Intake**: Generate a personal Mother QR code for fast clinic triage and intake.
+- **Appointments**: Book, view, and manage prenatal appointments with facility schedule and closed-date awareness.
+- **Real-Time Messaging**: Chat with clinic staff via Socket.IO with offline queueing and media viewing.
+- **Offline-First Storage**: Local SQLite persistence and background sync engine for areas with intermittent connectivity.
+
+## Tech Stack
+
+- **Framework**: Expo (SDK 58), React Native, React 19, TypeScript
+- **Navigation**: Expo Router (file-based routing under `src/app/`)
+- **UI & Styling**: HeroUI Native, Uniwind (Tailwind CSS v4 for React Native), `@gorhom/bottom-sheet`, Phosphor Icons, Expo Vector Icons
+- **Offline Storage & Sync**: `expo-sqlite`, AsyncStorage, Expo SecureStore, Expo FileSystem, `@react-native-community/netinfo`
+- **Auth, Push & Real-Time**: Firebase Auth & Messaging, Google Sign-In, Socket.IO Client
+- **Utilities**: `react-native-qrcode-svg`, Expo Image/Document Picker, Expo Print & Sharing
+
+## Project Structure
+
+```text
+bms-mobile/
+├── src/
+│   ├── app/
+│   │   ├── (auth)/    # Authentication screens
+│   │   └── (tabs)/    # Main tab navigation (dashboard, history, records, chat, appointments)
+│   ├── components/    # Modals & sheets (QR code, booking, EHR upload, terms/privacy)
+│   ├── context/       # SocketContext & global providers
+│   ├── db/            # SQLite database & local repositories
+│   ├── lib/           # File cache & shared helpers
+│   └── services/      # Offline sync engine & facility schedule services
+├── android/           # Native Android project files
+├── assets/            # App icons, fonts, and images
+└── scripts/           # Development helper scripts
+```
+
+## Getting Started
+
+1. **Install dependencies**
 
    ```bash
    npm install
    ```
 
-2. Start the app
+2. **Configure environment variables**
+
+   Create a `.env` file in `bms-mobile/` with your `EXPO_PUBLIC_API_URL`, Google OAuth client IDs, and Firebase configuration.
+
+3. **Start the Expo development server**
 
    ```bash
-   npx expo start
+   npm start
    ```
 
-In the output, you'll find options to open the app in a
+   You can then launch on an Android emulator (`npm run android`), iOS simulator (`npm run ios`), or web (`npm run web`).
 
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
+## Available Scripts
 
-You can start developing by editing the files inside the **src/app** directory. The tabs themselves live under `src/app/(tabs)/`. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## What's preconfigured
-
-- **HeroUI Native** (`heroui-native`) wrapped in `HeroUINativeProvider` and `GestureHandlerRootView` in `src/app/_layout.tsx`
-- **Uniwind** + **Tailwind CSS** wired through `metro.config.js` and `src/global.css`
-- All HeroUI Native mandatory peer dependencies: `react-native-reanimated`, `react-native-gesture-handler`, `react-native-worklets`, `react-native-safe-area-context`, `react-native-svg`, `react-native-screens`
-- `@gorhom/bottom-sheet` for bottom-sheet UIs
-- `@expo/vector-icons` (Ionicons) for tab bar icons
-- TypeScript with `strict: true` and `@/*` path alias to `./src/*`
-- React Compiler enabled
-
-## Learn more
-
-- [HeroUI Native components](https://heroui.com/docs/native) — full component reference
-- [Expo documentation](https://docs.expo.dev/) — Expo fundamentals and guides
-- [Uniwind documentation](https://docs.uniwind.dev) — Tailwind for React Native
-- [Expo Router](https://docs.expo.dev/router/introduction) — file-based routing
+| Script | Description |
+| :--- | :--- |
+| `npm start` | Start Expo development server (`expo start`) |
+| `npm run android` | Build and run on Android (`expo run:android`) |
+| `npm run ios` | Build and run on iOS (`expo run:ios`) |
+| `npm run web` | Start web development server |
+| `npm run typecheck` | Run TypeScript type check (`tsc --noEmit`) |
+| `npm run lint` | Run ESLint |
+| `npm run lint:fix` | Run ESLint with auto-fix |
+| `npm run format` | Format codebase with Prettier |
+| `npm run format:check` | Check formatting with Prettier |
