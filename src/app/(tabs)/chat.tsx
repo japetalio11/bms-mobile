@@ -1392,15 +1392,6 @@ export default function ChatScreen(): JSX.Element {
                 editable={!isSending}
                 className="max-h-20 flex-1 p-0 text-sm text-foreground"
               />
-              {!inputText.trim() && (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Voice message"
-                  className="ml-2 size-8 items-center justify-center"
-                >
-                  <Ionicons name="mic-outline" size={18} color={isDark ? "#a1a1aa" : "#737373"} />
-                </Pressable>
-              )}
             </View>
 
             <Pressable

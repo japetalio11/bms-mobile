@@ -64,14 +64,14 @@ export function AppSelect({ value, onValueChange, options, placeholder }: {
   placeholder: string;
 }) {
   return (
-    <Select value={value ? { value, label: value } : undefined} onValueChange={(option) => onValueChange(option?.value ?? "")}>
+    <Select presentation="bottom-sheet" value={value ? { value, label: value } : undefined} onValueChange={(option) => onValueChange(option?.value ?? "")}>
       <Select.Trigger className="h-12 min-h-12 rounded-md border border-field-border bg-field-background px-3.5 py-0 flex-row items-center justify-between">
         <Select.Value placeholder={placeholder} className="text-sm font-medium text-field-foreground leading-5 pb-0.5" />
         <Select.TriggerIndicator />
       </Select.Trigger>
       <Select.Portal>
         <Select.Overlay />
-        <Select.Content presentation="popover" width="trigger" className="rounded-md border border-field-border bg-background">
+        <Select.Content presentation="bottom-sheet" className="rounded-t-2xl border border-field-border bg-background">
           {options.map((option) => (
             <Select.Item key={option} value={option} label={option} className="py-2.5 px-3">
               <Select.ItemLabel className="text-sm text-foreground py-0.5" />

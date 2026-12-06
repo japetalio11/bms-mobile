@@ -1,10 +1,11 @@
 import { AppIcon as Ionicons } from "../../components/AppIcon";
 import { Tabs, Redirect } from "expo-router";
-import { View, ActivityIndicator } from "react-native";
+import { View, ActivityIndicator, Image } from "react-native";
 import type { ComponentProps, JSX } from "react";
 import type { ColorValue } from "react-native";
 import { AnimatedTabBar } from "../../components/AnimatedTabBar";
 import { useAuth } from "../../context/UserContext";
+const logo = require("../../../assets/images/silang-logo.png");
 
 type IoniconName = ComponentProps<typeof Ionicons>["name"];
 
@@ -20,7 +21,8 @@ export default function TabsLayout(): JSX.Element {
       <View
         style={{ flex: 1, justifyContent: "center", alignItems: "center", backgroundColor: "#fff" }}
       >
-        <ActivityIndicator size="large" color="#0284c7" />
+        <Image source={logo} style={{ width: 120, height: 120, marginBottom: 20 }} resizeMode="contain" />
+        <ActivityIndicator size="large" color="#003f2c" />
       </View>
     );
   }

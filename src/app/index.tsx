@@ -1,6 +1,7 @@
 import { Redirect } from "expo-router";
-import { View, ActivityIndicator } from "react-native";
+import { View, ActivityIndicator, Image } from "react-native";
 import { useAuth } from "../context/UserContext";
+const logo = require("../../assets/images/silang-logo.png");
 
 export default function Index() {
   const { isAuthenticated, isLoadingStorage } = useAuth();
@@ -10,7 +11,8 @@ export default function Index() {
       <View
         style={{ flex: 1, justifyContent: "center", alignItems: "center", backgroundColor: "#fff" }}
       >
-        <ActivityIndicator size="large" color="#0284c7" />
+        <Image source={logo} style={{ width: 120, height: 120, marginBottom: 20 }} resizeMode="contain" />
+        <ActivityIndicator size="large" color="#003f2c" />
       </View>
     );
   }

@@ -105,7 +105,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
     setUnreadCount(0);
 
     try {
-      await signOutNativeGoogle();
+      await signOutNativeGoogle().catch(() => {});
       await deleteSecureToken();
       await AsyncStorage.multiRemove([
         STORAGE_KEYS.TOKEN,
@@ -113,10 +113,10 @@ export function UserProvider({ children }: { children: ReactNode }) {
         STORAGE_KEYS.MOTHER_RECORD,
         STORAGE_KEYS.ACTIVE_PREGNANCY,
       ]);
-      await clearAllTablesLocal();
     } catch (err) {
       console.error("Failed to clear auth storage:", err);
     }
+    await clearAllTablesLocal().catch((err) => console.error("Failed to clear local account data:", err));
   }, []);
 
   const refreshNotifications = useCallback(async () => {
@@ -177,6 +177,9 @@ export function UserProvider({ children }: { children: ReactNode }) {
         const data = await getMotherProfileApi(authToken);
         if (data.result) {
           if (data.result.user) {
+            if (explicitUserId && data.result.user.user_id !== explicitUserId) {
+              throw new Error("The authenticated account does not match the stored account.");
+            }
             const formatted = formatUser(data.result.user);
             setUser(formatted);
             await AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(data.result.user));
@@ -215,6 +218,9 @@ export function UserProvider({ children }: { children: ReactNode }) {
               STORAGE_KEYS.ACTIVE_PREGNANCY,
               JSON.stringify(firstPregnancy)
             );
+          } else {
+            setActivePregnancy(null);
+            await AsyncStorage.removeItem(STORAGE_KEYS.ACTIVE_PREGNANCY);
           }
 
           await saveMotherProfileLocal({
@@ -233,6 +239,10 @@ export function UserProvider({ children }: { children: ReactNode }) {
           });
         }
       } catch (err) {
+        if (err instanceof Error && err.message === "The authenticated account does not match the stored account.") {
+          await logout();
+          return;
+        }
         console.log(
           "Network offline or fetch profile failed. Falling back to local SQLite DB:",
           err
@@ -241,7 +251,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
         if (targetUserId) {
           const sqliteData = await getMotherProfileLocal(targetUserId);
           if (sqliteData?.user) {
-            setUser((prev) => (!prev.user_id ? formatUser(sqliteData.user!) : prev));
+            setUser((prev) => (!prev.user_id || prev.user_id === targetUserId ? formatUser(sqliteData.user!) : prev));
           }
           if (sqliteData?.motherRecord) {
             setMotherRecord(sqliteData.motherRecord);
@@ -252,7 +262,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
         }
       }
     },
-    [user.user_id]
+    [user.user_id, logout]
   );
 
   useEffect(() => {
@@ -300,8 +310,12 @@ export function UserProvider({ children }: { children: ReactNode }) {
 
           if (storedMotherJson) {
             const parsedMother = JSON.parse(storedMotherJson);
-            setMotherRecord((prev) => prev || parsedMother);
-            const wId = parsedMother?.assigned_worker_id || parsedMother?.assignedWorker?.user_id;
+            if (parsedMother?.user_id === rawUser.user_id) {
+              setMotherRecord((prev) => prev || parsedMother);
+            }
+            const wId = parsedMother?.user_id === rawUser.user_id
+              ? parsedMother?.assigned_worker_id || parsedMother?.assignedWorker?.user_id
+              : null;
             if (wId && storedToken) {
               loadStaffSchedule(wId, storedToken).catch(() => {});
             }
@@ -309,7 +323,9 @@ export function UserProvider({ children }: { children: ReactNode }) {
 
           if (storedPregnancyJson) {
             const parsedPreg = JSON.parse(storedPregnancyJson);
-            setActivePregnancy((prev) => prev || parsedPreg);
+            if (sqliteData?.motherRecord?.user_id === rawUser.user_id || parsedPreg?.mother_id === sqliteData?.motherRecord?.mother_id) {
+              setActivePregnancy((prev) => prev || parsedPreg);
+            }
           }
 
           setIsLoadingStorage(false);
@@ -333,6 +349,9 @@ export function UserProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(async (userData: AuthUser, authToken: string) => {
     const formatted = formatUser(userData);
+    setMotherRecord(null);
+    setActivePregnancy(null);
+    setUnreadCount(0);
     setUser(formatted);
     setToken(authToken);
 
@@ -340,6 +359,8 @@ export function UserProvider({ children }: { children: ReactNode }) {
       await setSecureToken(authToken);
       await AsyncStorage.removeItem(STORAGE_KEYS.TOKEN);
       await AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(userData));
+      await AsyncStorage.removeItem(STORAGE_KEYS.MOTHER_RECORD);
+      await AsyncStorage.removeItem(STORAGE_KEYS.ACTIVE_PREGNANCY);
       await fetchProfile(authToken, userData.user_id);
       refreshNotifications();
     } catch (err) {

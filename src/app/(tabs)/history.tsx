@@ -271,7 +271,7 @@ export default function HistoryScreen(): JSX.Element {
           </View>
         </View>
       </ScrollView>
-      {activeTab === "upcoming" && currentAppointments.length === 0 && !isLoading && (
+      {!isLoading && (
         <Pressable
           onPress={() => setAppointmentSheetOpen(true)}
           accessibilityRole="button"

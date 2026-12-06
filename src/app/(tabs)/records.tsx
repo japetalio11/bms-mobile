@@ -56,8 +56,8 @@ export default function RecordsScreen(): JSX.Element {
   const { token, motherRecord, refreshProfile } = useAuth();
   const { isOnline } = useNetwork();
 
-  const [selectedMainTab, setSelectedMainTab] = useState("lab");
-  const activeMainTab = tab === "prescriptions" ? "prescriptions" : selectedMainTab;
+  const [selectedMainTab, setSelectedMainTab] = useState(tab === "prescriptions" ? "prescriptions" : "lab");
+  const activeMainTab = selectedMainTab;
   const [searchQuery, setSearchQuery] = useState("");
   const [uploadSheetOpen, setUploadSheetOpen] = useState(false);
 
@@ -185,6 +185,24 @@ export default function RecordsScreen(): JSX.Element {
     setPreviewScale(1);
     setSelectedImageModal(resolved || url);
     if (lab) setSelectedRecord(lab);
+  };
+
+  const handleDownloadAttachment = async (url: string) => {
+    try {
+      const uri = getFullFileUrl(url);
+      if (!uri) throw new Error("File URL is unavailable");
+      if (Platform.OS === "web") {
+        await Linking.openURL(uri);
+        return;
+      }
+      const filename = decodeURIComponent(uri.split("/").pop()?.split("?")[0] || "health-record");
+      const destination = `${FileSystem.cacheDirectory}${filename}`;
+      const downloaded = await FileSystem.downloadAsync(uri, destination);
+      if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(downloaded.uri);
+      else await Linking.openURL(downloaded.uri);
+    } catch {
+      toast.show({ label: "Unable to download file", description: "Please try again later.", variant: "danger" });
+    }
   };
 
   const closeRecordPreview = () => {
@@ -496,7 +514,10 @@ export default function RecordsScreen(): JSX.Element {
               return (
                 <Pressable
                   key={tab.id}
-                  onPress={() => setSelectedMainTab(tab.id)}
+                  onPress={() => {
+                    setSelectedMainTab(tab.id);
+                    router.setParams({ tab: undefined });
+                  }}
                   accessibilityRole="tab"
                   accessibilityState={{ selected }}
                   className="min-h-12 flex-1 items-center justify-center rounded-t-[18px] px-2 active:opacity-75"
@@ -686,7 +707,7 @@ export default function RecordsScreen(): JSX.Element {
                         const url = recordMenu.url;
                         setRecordMenu(null);
                         if (url) {
-                          void Linking.openURL(url).catch(() => {});
+                          void handleDownloadAttachment(url);
                         }
                       }}
                       className="min-h-11 flex-row items-center gap-3 rounded-xl px-2 active:bg-default"
@@ -756,7 +777,7 @@ export default function RecordsScreen(): JSX.Element {
 
               {selectedImageModal ? (
                 <Pressable
-                  onPress={() => Linking.openURL(selectedImageModal).catch(() => {})}
+                  onPress={() => void handleDownloadAttachment(selectedImageModal)}
                   accessibilityRole="button"
                   accessibilityLabel="Download health record"
                   className="size-10 items-center justify-center rounded-full bg-[#252525] active:bg-[#333333]"
