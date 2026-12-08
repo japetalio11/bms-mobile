@@ -230,6 +230,7 @@ export default function ChatScreen(): JSX.Element {
   const [allMessages, setAllMessages] = useState<InAppMessage[]>([]);
   const [selectedStaff, setSelectedStaff] = useState<ChatContact | null>(null);
   const [isStaffListVisible, setIsStaffListVisible] = useState(false);
+  const [isScreenFocused, setIsScreenFocused] = useState(true);
   const assignedStaff =
     staffList.find((staff) => staff.user_id === assignedWorkerId) ||
     motherRecord?.assignedWorker ||
@@ -507,6 +508,17 @@ export default function ChatScreen(): JSX.Element {
     }
   }, [token, user, isOnline, motherRecord]);
 
+  const fetchAllDataRef = useRef(fetchAllData);
+  const refreshProfileRef = useRef(refreshProfile);
+
+  useEffect(() => {
+    fetchAllDataRef.current = fetchAllData;
+  }, [fetchAllData]);
+
+  useEffect(() => {
+    refreshProfileRef.current = refreshProfile;
+  }, [refreshProfile]);
+
   useEffect(() => {
     const unsubscribe = subscribeSyncEvents((event) => {
       if (event.type === "item_synced" && event.actionType === "CREATE_MESSAGE") {
@@ -520,42 +532,46 @@ export default function ChatScreen(): JSX.Element {
           );
         }
       } else if (event.type === "sync_completed") {
-        fetchAllData();
+        fetchAllDataRef.current();
       }
     });
     return () => unsubscribe();
-  }, [fetchAllData]);
+  }, []);
 
   useFocusEffect(
     useCallback(() => {
+      setIsScreenFocused(true);
       if (isOnline) {
-        refreshProfile().catch(() => {});
+        refreshProfileRef.current().catch(() => {});
       }
-      fetchAllData();
-      if (!isOnline) return;
+      fetchAllDataRef.current();
+      if (!isOnline) {
+        return () => setIsScreenFocused(false);
+      }
       const interval = setInterval(() => {
-        if (isOnline) {
-          fetchAllData();
-        }
+        fetchAllDataRef.current();
       }, 7000);
-      return () => clearInterval(interval);
-    }, [fetchAllData, isOnline, refreshProfile])
+      return () => {
+        setIsScreenFocused(false);
+        clearInterval(interval);
+      };
+    }, [isOnline])
   );
 
   const onRefresh = async () => {
     setIsRefreshing(true);
     if (isOnline) {
-      await refreshProfile().catch(() => {});
+      await refreshProfileRef.current().catch(() => {});
     }
-    await fetchAllData();
+    await fetchAllDataRef.current();
     setIsRefreshing(false);
   };
 
   useEffect(() => {
-    if (activeStaff && token && isOnline) {
+    if (activeStaff?.user_id && token && isOnline) {
       markMessagesAsReadApi(activeStaff.user_id, token).catch(() => {});
     }
-  }, [activeStaff, token, isOnline]);
+  }, [activeStaff?.user_id, token, isOnline]);
 
   const staffWithMeta = useMemo(() => {
     return staffList.map((staff) => {
@@ -1147,15 +1163,27 @@ export default function ChatScreen(): JSX.Element {
       ? `Dr. ${activeStaff.first_name} ${activeStaff.last_name}`
       : `${activeStaff.first_name} ${activeStaff.last_name}`;
 
+    const handleExitChat = () => {
+      if (staffList.length > 1 && !isStaffListVisible) {
+        setSelectedStaff(null);
+        setIsStaffListVisible(true);
+        return;
+      }
+      setIsScreenFocused(false);
+      setSelectedStaff(null);
+      if (router.canGoBack()) {
+        router.back();
+      } else {
+        router.replace("/(tabs)");
+      }
+    };
+
     return (
       <Modal
-        visible={!!activeStaff}
+        visible={isScreenFocused && !!activeStaff}
         animationType="slide"
         statusBarTranslucent
-        onRequestClose={() => {
-          if (router.canGoBack()) router.back();
-          else router.replace("/(tabs)");
-        }}
+        onRequestClose={handleExitChat}
       >
         <KeyboardAvoidingView
           className="flex-1 bg-background"
@@ -1166,16 +1194,7 @@ export default function ChatScreen(): JSX.Element {
               isDark={isDark}
               contact={activeStaff}
               isOnline={isOnline}
-              onBack={() => {
-                if (staffList.length > 1) {
-                  setSelectedStaff(null);
-                  setIsStaffListVisible(true);
-                } else if (router.canGoBack()) {
-                  router.back();
-                } else {
-                  router.replace("/(tabs)");
-                }
-              }}
+              onBack={handleExitChat}
             />
             {!isOnline && (
               <View className="flex-row items-center justify-center gap-1.5 bg-amber-500/10 border-b border-amber-500/20 py-2 px-4">
