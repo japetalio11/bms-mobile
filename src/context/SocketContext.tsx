@@ -19,16 +19,21 @@ export const SocketContext = createContext<SocketContextType>({
 export const useSocket = () => useContext(SocketContext);
 
 export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { token, user, isAuthenticated, refreshNotifications } = useAuth();
+  const { token, user, isAuthenticated, refreshNotifications, refreshProfile } = useAuth();
   const [socket, setSocket] = useState<Socket | null>(null);
   const [isConnected, setIsConnected] = useState<boolean>(false);
   const socketRef = useRef<Socket | null>(null);
   const appState = useRef<string | null | undefined>(AppState.currentState);
   const refreshNotificationsRef = useRef(refreshNotifications);
+  const refreshProfileRef = useRef(refreshProfile);
 
   useEffect(() => {
     refreshNotificationsRef.current = refreshNotifications;
   }, [refreshNotifications]);
+
+  useEffect(() => {
+    refreshProfileRef.current = refreshProfile;
+  }, [refreshProfile]);
 
   useEffect(() => {
     if (!isAuthenticated || !token || !user?.user_id) {
@@ -62,6 +67,7 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setSocket(socketInstance);
       setIsConnected(true);
       refreshNotificationsRef.current();
+      refreshProfileRef.current();
     });
 
     socketInstance.on("disconnect", () => {
@@ -89,6 +95,10 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       refreshNotificationsRef.current();
     });
 
+    socketInstance.on("mother:profile_updated", () => {
+      refreshProfileRef.current();
+    });
+
     socketInstance.on("message:new", async (message: any) => {
       try {
         if (message) {
@@ -105,6 +115,7 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           socketRef.current.connect();
         }
         refreshNotificationsRef.current();
+        refreshProfileRef.current();
       }
       appState.current = nextAppState;
     };

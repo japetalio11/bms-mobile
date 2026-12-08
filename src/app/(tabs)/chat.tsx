@@ -216,7 +216,7 @@ export default function ChatScreen(): JSX.Element {
   const insets = useSafeAreaInsets();
   const { theme } = useUniwind();
   const isDark = theme === "dark";
-  const { user, token, motherRecord } = useAuth();
+  const { user, token, motherRecord, refreshProfile } = useAuth();
   const { socket } = useSocket();
   const { isOnline } = useNetwork();
   const { confirm } = useConfirm();
@@ -242,13 +242,19 @@ export default function ChatScreen(): JSX.Element {
       const otherId = m.sender_id === user.user_id ? m.receiver_id : m.sender_id;
       if (otherId && otherId !== user.user_id) {
         const found = staffList.find((s) => s.user_id === otherId);
-        mostRecentStaffContact = found || {
-          user_id: otherId,
-          first_name: "Care",
-          last_name: "Provider",
-          role: "Health Worker",
-        };
-        break;
+        if (found) {
+          mostRecentStaffContact = found;
+          break;
+        }
+        if (!user?.facility_id) {
+          mostRecentStaffContact = {
+            user_id: otherId,
+            first_name: "Care",
+            last_name: "Provider",
+            role: "Health Worker",
+          };
+          break;
+        }
       }
     }
   }
@@ -266,6 +272,21 @@ export default function ChatScreen(): JSX.Element {
   const [searchQuery, setSearchQuery] = useState("");
   const [roleFilter, setRoleFilter] = useState("All");
   const [hasFacility, setHasFacility] = useState<boolean | null>(user?.facility_id ? true : null);
+  const prevFacilityIdRef = useRef<string | null | undefined>(user?.facility_id);
+  const prevAssignedWorkerIdRef = useRef<string | null>(assignedWorkerId);
+
+  useEffect(() => {
+    const facilityChanged = prevFacilityIdRef.current !== user?.facility_id;
+    const workerChanged = prevAssignedWorkerIdRef.current !== assignedWorkerId;
+    if (facilityChanged || workerChanged) {
+      prevFacilityIdRef.current = user?.facility_id;
+      prevAssignedWorkerIdRef.current = assignedWorkerId;
+      setSelectedStaff(null);
+      if (facilityChanged) {
+        setHasFacility(Boolean(user?.facility_id));
+      }
+    }
+  }, [user?.facility_id, assignedWorkerId]);
 
   const [inputText, setInputText] = useState("");
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -468,9 +489,7 @@ export default function ChatScreen(): JSX.Element {
         );
       });
 
-      if (remoteStaff.length > 0) {
-        setStaffList(remoteStaff);
-      }
+      setStaffList(remoteStaff);
 
       if (remoteMessages.length > 0) {
         await saveMessagesLocal(remoteMessages);
@@ -509,6 +528,9 @@ export default function ChatScreen(): JSX.Element {
 
   useFocusEffect(
     useCallback(() => {
+      if (isOnline) {
+        refreshProfile().catch(() => {});
+      }
       fetchAllData();
       if (!isOnline) return;
       const interval = setInterval(() => {
@@ -517,11 +539,14 @@ export default function ChatScreen(): JSX.Element {
         }
       }, 7000);
       return () => clearInterval(interval);
-    }, [fetchAllData, isOnline])
+    }, [fetchAllData, isOnline, refreshProfile])
   );
 
   const onRefresh = async () => {
     setIsRefreshing(true);
+    if (isOnline) {
+      await refreshProfile().catch(() => {});
+    }
     await fetchAllData();
     setIsRefreshing(false);
   };
