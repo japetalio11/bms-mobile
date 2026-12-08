@@ -1095,18 +1095,12 @@ export async function saveOutgoingMessageLocal(
 
 export async function getChatContactsLocal(facilityId?: string): Promise<ChatContact[]> {
   const db = await getDatabase();
-  let rows: any[] = [];
-
-  if (facilityId) {
-    rows = await db.getAllAsync<any>(
-      `SELECT * FROM chat_contacts WHERE facility_id = ? OR facility_id IS NULL OR facility_id = '' ORDER BY first_name ASC`,
-      [facilityId]
-    );
-  }
-
-  if (rows.length === 0) {
-    rows = await db.getAllAsync<any>(`SELECT * FROM chat_contacts ORDER BY first_name ASC`);
-  }
+  const rows = facilityId
+    ? await db.getAllAsync<any>(
+        `SELECT * FROM chat_contacts WHERE facility_id = ? ORDER BY first_name ASC`,
+        [facilityId]
+      )
+    : await db.getAllAsync<any>(`SELECT * FROM chat_contacts ORDER BY first_name ASC`);
 
   return rows.map((r) => ({
     user_id: r.user_id,
