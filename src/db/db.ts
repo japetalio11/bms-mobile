@@ -362,13 +362,14 @@ function createWebFallbackDatabase() {
           item.updated_at = params[10];
         } else if (table === "sync_queue") {
           item.id = params[0];
-          item.action_type = params[1];
-          item.endpoint = params[2];
-          item.method = params[3];
-          item.payload = params[4];
-          item.created_at = params[5];
-          item.retry_count = params[6] || 0;
-          item.status = params[7] || "pending";
+          item.user_id = params[1];
+          item.action_type = params[2];
+          item.endpoint = params[3];
+          item.method = params[4];
+          item.payload = params[5];
+          item.created_at = params[6];
+          item.retry_count = params[7] || 0;
+          item.status = params[8] || "pending";
         } else if (table === "supplements") {
           item.supplement_id = params[0];
           item.pregnancy_id = params[1];
@@ -480,6 +481,13 @@ function createWebFallbackDatabase() {
     getAllAsync: async <T>(sql: string, params: any[] = []): Promise<T[]> => {
       const table = parseTableName(sql);
       const rows = await getTable(table);
+      if (table === "sync_queue" && sql.toLowerCase().includes("status = 'pending'")) {
+        const pending = rows.filter((r) => r.status === "pending");
+        if (params.length === 0) return pending as T[];
+        return pending.filter(
+          (r) => !r.user_id || params.includes(r.user_id)
+        ) as T[];
+      }
       if (params.length > 0) {
         const filterVal = params[0];
         return rows.filter(

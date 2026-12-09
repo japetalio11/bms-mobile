@@ -1,6 +1,7 @@
-import { API_BASE_URL } from "../config/api";
+import { API_BASE_URL, formatFormDataFile, uploadLabFileApi } from "../config/api";
 import { getDatabase } from "../db/db";
 import { getPendingSyncItems, markSyncItemSuccess, markSyncItemFailed } from "../db/repository";
+import { removePendingUploadFile } from "../lib/fileCache";
 import { getSecureToken } from "../lib/secureStorage";
 
 export type SyncEvent = {
@@ -66,10 +67,20 @@ export async function triggerOutboxSync(
           !payload.file_url
         ) {
           try {
-            const fileUrl = await uploadLocalFile(payload.localFileUri, token);
+            const fileUrl = await uploadLocalFile(
+              payload.localFileUri,
+              token,
+              payload.fileName,
+              payload.mimeType
+            );
             payload.file_url = fileUrl;
           } catch (uploadErr: any) {
             await markSyncItemFailed(item.id, uploadErr.message || "File upload failed");
+            emitSyncEvent({
+              type: "item_failed",
+              actionType: item.action_type,
+              error: uploadErr.message || "File upload failed",
+            });
             continue;
           }
         }
@@ -89,6 +100,8 @@ export async function triggerOutboxSync(
         delete cleanPayload.localFileUri;
         delete cleanPayload.localAvatarUri;
         delete cleanPayload.fileSizeBytes;
+        delete cleanPayload.fileName;
+        delete cleanPayload.mimeType;
         const tempId = cleanPayload.temp_id || cleanPayload.appointment_id || cleanPayload.screening_id;
         delete cleanPayload.temp_id;
 
@@ -115,6 +128,9 @@ export async function triggerOutboxSync(
 
           await markSyncItemSuccess(item.id);
           const serverId = await updateLocalRecordSynced(db, item.action_type, payload, resData, tempId);
+          if (item.action_type === "CREATE_LAB_SCREENING" && payload.localFileUri) {
+            await removePendingUploadFile(payload.localFileUri);
+          }
 
           emitSyncEvent({
             type: "item_synced",
@@ -153,32 +169,21 @@ export async function triggerOutboxSync(
   }
 }
 
-async function uploadLocalFile(localFileUri: string, token: string): Promise<string> {
+async function uploadLocalFile(
+  localFileUri: string,
+  token: string,
+  fileName?: string,
+  mimeType?: string
+): Promise<string> {
   const formData = new FormData();
-  const filename = localFileUri.split("/").pop() || "lab_file.jpg";
-  const match = /\.(\w+)$/.exec(filename);
-  const type = match ? `image/${match[1]}` : "image/jpeg";
-
-  formData.append("file", {
-    uri: localFileUri,
-    name: filename,
-    type,
-  } as any);
-
-  const response = await fetch(`${API_BASE_URL}/api/v1/lab-screening/upload`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-    },
-    body: formData,
-  });
-
-  const data = await response.json();
-  if (!response.ok) {
-    throw new Error(data.error || "Failed to upload file to storage");
+  const fileToUpload = formatFormDataFile(localFileUri, fileName, mimeType);
+  formData.append("file", fileToUpload as any);
+  const data = await uploadLabFileApi(formData, token);
+  const fileUrl = data.file_url || data.fileUrl;
+  if (!fileUrl) {
+    throw new Error("Failed to upload file to storage");
   }
-
-  return data.fileUrl || data.url || data.file_url;
+  return fileUrl;
 }
 
 async function uploadAvatarFile(localUri: string, token: string): Promise<string> {
@@ -257,7 +262,7 @@ async function updateLocalRecordSynced(
     const lookupId = tempId || payload.screening_id;
     if (lookupId) {
       await db.runAsync(
-        `UPDATE lab_screenings SET screening_id = ?, file_url = ?, upload_status = 'synced', sync_status = 'synced', updated_at = ? WHERE screening_id = ?`,
+        `UPDATE lab_screenings SET screening_id = ?, file_url = ?, local_file_uri = NULL, upload_status = 'synced', sync_status = 'synced', updated_at = ? WHERE screening_id = ?`,
         [
           serverScreeningId || lookupId,
           payload.file_url || null,

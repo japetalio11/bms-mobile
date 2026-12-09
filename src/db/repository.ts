@@ -19,6 +19,7 @@ import {
   decryptSensitiveText,
   encryptObject,
 } from "../lib/crypto";
+import { persistPendingUploadFile } from "../lib/fileCache";
 
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
 
@@ -83,14 +84,29 @@ export async function enqueueSyncAction(
 
 export async function getPendingSyncItems(userId?: string): Promise<SyncQueueItem[]> {
   const db = await getDatabase();
-  const rows = userId
-    ? await db.getAllAsync<SyncQueueItem>(
-        `SELECT * FROM sync_queue WHERE status = 'pending' AND (user_id = ? OR user_id IS NULL OR user_id = '') ORDER BY created_at ASC`,
+  let rows: SyncQueueItem[] = [];
+  if (userId) {
+    const motherRow = await db
+      .getFirstAsync<{ mother_id?: string }>(
+        `SELECT mother_id FROM mother_records WHERE user_id = ? LIMIT 1`,
         [userId]
       )
-    : await db.getAllAsync<SyncQueueItem>(
-        `SELECT * FROM sync_queue WHERE status = 'pending' ORDER BY created_at ASC`
-      );
+      .catch(() => null);
+    const linkedMotherId = motherRow?.mother_id;
+    rows = linkedMotherId
+      ? await db.getAllAsync<SyncQueueItem>(
+          `SELECT * FROM sync_queue WHERE status = 'pending' AND (user_id = ? OR user_id = ? OR user_id IS NULL OR user_id = '') ORDER BY created_at ASC`,
+          [userId, linkedMotherId]
+        )
+      : await db.getAllAsync<SyncQueueItem>(
+          `SELECT * FROM sync_queue WHERE status = 'pending' AND (user_id = ? OR user_id IS NULL OR user_id = '') ORDER BY created_at ASC`,
+          [userId]
+        );
+  } else {
+    rows = await db.getAllAsync<SyncQueueItem>(
+      `SELECT * FROM sync_queue WHERE status = 'pending' ORDER BY created_at ASC`
+    );
+  }
 
   const decryptedItems: SyncQueueItem[] = [];
   for (const row of rows) {
@@ -859,7 +875,9 @@ export async function createLabScreeningLocal(
   localFileUri: string | null,
   fileSizeBytes: number | null,
   isOnline: boolean,
-  motherId?: string
+  motherId?: string,
+  userId?: string,
+  fileMetadata?: { fileName?: string; mimeType?: string }
 ): Promise<LabScreeningRecord> {
   if (fileSizeBytes && fileSizeBytes > MAX_FILE_SIZE_BYTES) {
     throw new Error(
@@ -870,6 +888,10 @@ export async function createLabScreeningLocal(
   const db = await getDatabase();
   const screeningId = payload.screening_id || `lab_local_${Date.now()}`;
   const now = new Date().toISOString();
+  const persistedUri =
+    !isOnline && localFileUri && !payload.file_url
+      ? await persistPendingUploadFile(localFileUri, fileMetadata?.fileName)
+      : localFileUri;
 
   const record: LabScreeningRecord = {
     screening_id: screeningId,
@@ -896,9 +918,9 @@ export async function createLabScreeningLocal(
       record.screening_type,
       encResult,
       record.file_url || null,
-      localFileUri || null,
+      persistedUri || null,
       fileSizeBytes || null,
-      localFileUri && !payload.file_url ? "pending" : "synced",
+      persistedUri && !payload.file_url ? "pending" : "synced",
       record.date_of_screening,
       encRemarks,
       isOnline ? "synced" : "pending",
@@ -907,18 +929,22 @@ export async function createLabScreeningLocal(
   );
 
   if (!isOnline) {
+    const syncUserId = userId || payload.user_id || motherId;
     await enqueueSyncAction(
       "CREATE_LAB_SCREENING",
       "/api/v1/lab-screening/register",
       "POST",
       {
         ...payload,
+        user_id: userId || payload.user_id,
         mother_id: motherId || payload.mother_id,
         screening_id: screeningId,
-        localFileUri,
+        localFileUri: persistedUri,
         fileSizeBytes,
+        fileName: fileMetadata?.fileName,
+        mimeType: fileMetadata?.mimeType,
       },
-      payload.user_id || motherId
+      syncUserId
     );
   }
 

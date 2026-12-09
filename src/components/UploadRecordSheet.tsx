@@ -123,13 +123,29 @@ export function UploadRecordSheet({ visible, onClose }: { visible: boolean; onCl
             msg.includes("NetworkError") ||
             msg.includes("timeout");
           if (isNetworkError) {
-            await createLabScreeningLocal(payload, selectedFile.uri, selectedFile.size || null, false, motherId);
+            await createLabScreeningLocal(
+              payload,
+              selectedFile.uri,
+              selectedFile.size || null,
+              false,
+              motherId,
+              user.user_id,
+              { fileName: selectedFile.name, mimeType: selectedFile.mimeType }
+            );
           } else {
             throw apiErr;
           }
         }
       } else {
-        await createLabScreeningLocal(payload, selectedFile.uri, selectedFile.size || null, false, motherId);
+        await createLabScreeningLocal(
+          payload,
+          selectedFile.uri,
+          selectedFile.size || null,
+          false,
+          motherId,
+          user.user_id,
+          { fileName: selectedFile.name, mimeType: selectedFile.mimeType }
+        );
       }
       toast.show({
         label: isOnline ? "Record uploaded successfully" : "Record saved offline",

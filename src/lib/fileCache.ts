@@ -2,7 +2,9 @@ import * as FileSystem from "expo-file-system/legacy";
 import NetInfo from "@react-native-community/netinfo";
 
 const CACHE_DIR = `${FileSystem.documentDirectory || ""}media_cache/`;
+const PENDING_UPLOAD_DIR = `${FileSystem.documentDirectory || ""}ehr_pending/`;
 let isDirReady = false;
+let isPendingDirReady = false;
 
 async function ensureCacheDir(): Promise<void> {
   if (isDirReady) return;
@@ -12,6 +14,47 @@ async function ensureCacheDir(): Promise<void> {
       await FileSystem.makeDirectoryAsync(CACHE_DIR, { intermediates: true });
     }
     isDirReady = true;
+  } catch {}
+}
+
+async function ensurePendingUploadDir(): Promise<void> {
+  if (isPendingDirReady || !FileSystem.documentDirectory) return;
+  try {
+    const dirInfo = await FileSystem.getInfoAsync(PENDING_UPLOAD_DIR);
+    if (!dirInfo.exists) {
+      await FileSystem.makeDirectoryAsync(PENDING_UPLOAD_DIR, { intermediates: true });
+    }
+    isPendingDirReady = true;
+  } catch {}
+}
+
+export async function persistPendingUploadFile(sourceUri: string, filename?: string): Promise<string> {
+  if (!sourceUri || !FileSystem.documentDirectory || sourceUri.startsWith("data:") || sourceUri.startsWith("blob:")) {
+    return sourceUri;
+  }
+  if (sourceUri.startsWith(PENDING_UPLOAD_DIR)) {
+    return sourceUri;
+  }
+  try {
+    await ensurePendingUploadDir();
+    const rawName = (filename || sourceUri.split("/").pop()?.split("?")[0] || "ehr_record").replace(/[^a-zA-Z0-9._-]/g, "_");
+    const targetUri = `${PENDING_UPLOAD_DIR}${Date.now()}_${rawName}`;
+    await FileSystem.copyAsync({ from: sourceUri, to: targetUri });
+    return targetUri;
+  } catch {
+    return sourceUri;
+  }
+}
+
+export async function removePendingUploadFile(uri?: string | null): Promise<void> {
+  if (!uri || !FileSystem.documentDirectory || !uri.startsWith(PENDING_UPLOAD_DIR)) {
+    return;
+  }
+  try {
+    const info = await FileSystem.getInfoAsync(uri);
+    if (info.exists) {
+      await FileSystem.deleteAsync(uri, { idempotent: true });
+    }
   } catch {}
 }
 
