@@ -173,6 +173,23 @@ export type AppointmentRecord = {
   appointment_type: string;
   reason?: string;
   status: string;
+  queue_number?: number | null;
+  slot_queue_number?: number | null;
+  slot_total?: number | null;
+  daily_total?: number | null;
+  daily_warning_limit?: number | null;
+};
+
+export type DailyAppointmentStatus = {
+  facility_id: string;
+  date: string;
+  time: string | null;
+  total_scheduled_today: number;
+  daily_warning_limit: number;
+  is_warning_reached: boolean;
+  next_daily_queue_number: number;
+  slot_scheduled_count: number;
+  next_slot_queue_number: number;
 };
 
 export type SupplementRecord = {
@@ -397,6 +414,26 @@ export async function getAppointmentsByUserApi(
 
   const list = data.result || data.data || data;
   return Array.isArray(list) ? list : [];
+}
+
+export async function getDailyAppointmentStatusApi(
+  facilityId: string,
+  date: string,
+  time: string | undefined,
+  token: string
+): Promise<DailyAppointmentStatus | null> {
+  try {
+    const params = new URLSearchParams({ facility_id: facilityId, date });
+    if (time) params.set("time", time);
+    const response = await fetch(`${API_BASE_URL}/api/v1/appointment/daily-status?${params.toString()}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!response.ok) return null;
+    const data = await response.json();
+    return data?.data || data || null;
+  } catch {
+    return null;
+  }
 }
 
 export async function createAppointmentApi(

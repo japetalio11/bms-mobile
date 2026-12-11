@@ -134,7 +134,10 @@ async function initTables(db: SQLite.SQLiteDatabase) {
       status TEXT,
       version INTEGER DEFAULT 1,
       sync_status TEXT DEFAULT 'synced',
-      updated_at TEXT
+      updated_at TEXT,
+      queue_number INTEGER,
+      slot_queue_number INTEGER,
+      slot_total INTEGER
     );
 
     CREATE TABLE IF NOT EXISTS notifications (
@@ -293,6 +296,15 @@ async function initTables(db: SQLite.SQLiteDatabase) {
   try {
     await db.execAsync("ALTER TABLE mother_records ADD COLUMN creator_json TEXT;");
   } catch {}
+  try {
+    await db.execAsync("ALTER TABLE appointments ADD COLUMN queue_number INTEGER;");
+  } catch {}
+  try {
+    await db.execAsync("ALTER TABLE appointments ADD COLUMN slot_queue_number INTEGER;");
+  } catch {}
+  try {
+    await db.execAsync("ALTER TABLE appointments ADD COLUMN slot_total INTEGER;");
+  } catch {}
 }
 
 function createWebFallbackDatabase() {
@@ -381,6 +393,9 @@ function createWebFallbackDatabase() {
           item.version = params[8] || 1;
           item.sync_status = params[9] || "pending";
           item.updated_at = params[10];
+          item.queue_number = params.length > 11 ? params[11] : null;
+          item.slot_queue_number = params.length > 12 ? params[12] : null;
+          item.slot_total = params.length > 13 ? params[13] : null;
         } else if (table === "sync_queue") {
           item.id = params[0];
           item.user_id = params[1];
@@ -502,6 +517,14 @@ function createWebFallbackDatabase() {
         for (let i = 0; i < rows.length; i++) {
           if (rows[i].id === pk || rows[i].appointment_id === pk || rows[i].supplement_id === pk || rows[i].log_id === pk) {
             if (table === "appointments") {
+              if (sql.includes("appointment_id = ?") && params.length >= 4) {
+                rows[i].appointment_id = params[0];
+                if (sql.includes("queue_number = ?")) {
+                  rows[i].queue_number = params[1];
+                  rows[i].slot_queue_number = params[2];
+                  rows[i].slot_total = params[3];
+                }
+              }
               if (sql.includes("status = 'Cancelled'")) rows[i].status = "Cancelled";
               if (sql.includes("sync_status = 'synced'")) rows[i].sync_status = "synced";
             } else if (table === "self_monitoring_logs") {

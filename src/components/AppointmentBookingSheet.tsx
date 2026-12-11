@@ -9,9 +9,10 @@ import { BottomSheetHeader } from "./BottomSheetHeader";
 import { AppSelect } from "./FormControls";
 import { AppointmentDatePickerModal } from "./AppointmentDatePickerModal";
 import { StaffUnavailableWarningModal } from "./StaffUnavailableWarningModal";
+import { DailyCapacityWarningModal } from "./DailyCapacityWarningModal";
 import { useAuth } from "../context/UserContext";
 import { useNetwork } from "../context/NetworkContext";
-import { createAppointmentApi } from "../config/api";
+import { createAppointmentApi, getDailyAppointmentStatusApi, type DailyAppointmentStatus } from "../config/api";
 import { createAppointmentLocal, saveAppointmentsLocal } from "../db/repository";
 import {
   checkStaffAvailability,
@@ -24,6 +25,16 @@ import {
 } from "../services/facilityScheduleService";
 
 const VISIT_TYPES = ["Prenatal Visit", "Postnatal Checkup", "Neonatal Screening"];
+const TIME_SLOTS = [
+  "08:00 AM",
+  "09:00 AM",
+  "10:00 AM",
+  "11:00 AM",
+  "01:00 PM",
+  "02:00 PM",
+  "03:00 PM",
+  "04:00 PM",
+];
 
 function formatReadableDate(date: Date): string {
   return date.toLocaleDateString("en-US", {
@@ -109,6 +120,7 @@ export function AppointmentBookingSheet({ visible, onClose, onCreated }: Appoint
 
   const [type, setType] = useState<string>(VISIT_TYPES[0]);
   const [selectedDate, setSelectedDate] = useState<Date>(() => getInitialAvailableDate(facilityId));
+  const [selectedTime, setSelectedTime] = useState<string>("09:00 AM");
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -116,6 +128,10 @@ export function AppointmentBookingSheet({ visible, onClose, onCreated }: Appoint
   const [staffSchedule, setStaffSchedule] = useState<StaffSchedule | null>(null);
   const [showStaffWarningModal, setShowStaffWarningModal] = useState(false);
   const [staffWarningAcknowledgedForDate, setStaffWarningAcknowledgedForDate] = useState<string | null>(null);
+  const [dailyStatus, setDailyStatus] = useState<DailyAppointmentStatus | null>(null);
+  const [loadingDailyStatus, setLoadingDailyStatus] = useState(false);
+  const [showCapacityWarningModal, setShowCapacityWarningModal] = useState(false);
+  const [capacityWarningAcknowledgedForDate, setCapacityWarningAcknowledgedForDate] = useState<string | null>(null);
 
   const selectedDateKey = formatDateKey(selectedDate);
   const staffAvailability = checkStaffAvailability(selectedDate, assignedStaff, staffSchedule);
@@ -142,10 +158,37 @@ export function AppointmentBookingSheet({ visible, onClose, onCreated }: Appoint
     return () => clearTimeout(timer);
   }, [facilityId, assignedStaff?.user_id, token]);
 
+  useEffect(() => {
+    let active = true;
+    if (!visible || !facilityId || !isOnline || !token) {
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      if (!active) return;
+      setLoadingDailyStatus(true);
+      getDailyAppointmentStatusApi(facilityId, selectedDateKey, selectedTime, token)
+        .then((status) => {
+          if (active) setDailyStatus(status);
+        })
+        .finally(() => {
+          if (active) setLoadingDailyStatus(false);
+        });
+    }, 0);
+
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [visible, facilityId, selectedDateKey, selectedTime, isOnline, token]);
+
+  const activeDailyStatus = visible && facilityId && isOnline && token ? dailyStatus : null;
+
   const close = () => {
     setError(null);
     setIsDatePickerOpen(false);
     setShowStaffWarningModal(false);
+    setShowCapacityWarningModal(false);
     onClose();
   };
 
@@ -164,7 +207,7 @@ export function AppointmentBookingSheet({ visible, onClose, onCreated }: Appoint
       const payload = {
         mother_id: motherRecord?.mother_id || undefined,
         appointment_date: dateString,
-        appointment_time: "09:00 AM",
+        appointment_time: selectedTime,
         appointment_type: type,
         facility_id: facilityId || undefined,
         assigned_worker_id: assignedWorkerId || undefined,
@@ -172,10 +215,13 @@ export function AppointmentBookingSheet({ visible, onClose, onCreated }: Appoint
         status: "scheduled",
       };
 
+      let confirmedQueueNumber: number | null = null;
+
       if (isOnline && token) {
         try {
           const created = await createAppointmentApi(payload, token);
           if (created) {
+            confirmedQueueNumber = created.slot_queue_number ?? created.queue_number ?? null;
             await saveAppointmentsLocal([created], true);
           }
         } catch (apiErr: any) {
@@ -197,13 +243,17 @@ export function AppointmentBookingSheet({ visible, onClose, onCreated }: Appoint
 
       setReason("");
       setSelectedDate(getInitialAvailableDate(facilityId));
+      setSelectedTime("09:00 AM");
       setStaffWarningAcknowledgedForDate(null);
+      setCapacityWarningAcknowledgedForDate(null);
       await onCreated?.();
       close();
       toast.show({
         label: isOnline ? "Appointment Scheduled" : "Saved Offline",
         description: isOnline
-          ? "Your appointment has been sent to the clinic."
+          ? confirmedQueueNumber
+            ? `Confirmed — Queue #${confirmedQueueNumber} for ${selectedTime}.`
+            : `Your ${selectedTime} appointment has been sent to the clinic.`
           : "Saved locally. Will sync automatically once online.",
         variant: "success",
       });
@@ -249,6 +299,14 @@ export function AppointmentBookingSheet({ visible, onClose, onCreated }: Appoint
       staffWarningAcknowledgedForDate !== selectedDateKey
     ) {
       setShowStaffWarningModal(true);
+      return;
+    }
+
+    if (
+      activeDailyStatus?.is_warning_reached &&
+      capacityWarningAcknowledgedForDate !== selectedDateKey
+    ) {
+      setShowCapacityWarningModal(true);
       return;
     }
 
@@ -346,6 +404,51 @@ export function AppointmentBookingSheet({ visible, onClose, onCreated }: Appoint
                 </View>
 
                 <View className="gap-2">
+                  <Text className="text-sm font-medium text-foreground">Preferred time</Text>
+                  <AppSelect value={selectedTime} onValueChange={setSelectedTime} options={TIME_SLOTS} placeholder="Select appointment time" />
+                </View>
+
+                {!isSelectedDateClosed && (loadingDailyStatus || activeDailyStatus) && (
+                  <View
+                    className={`rounded-xl border p-3 gap-1 ${
+                      activeDailyStatus?.is_warning_reached
+                        ? "border-amber-500/35 bg-amber-500/10"
+                        : "border-border bg-surface"
+                    }`}
+                  >
+                    {loadingDailyStatus && !activeDailyStatus ? (
+                      <View className="flex-row items-center gap-2">
+                        <ActivityIndicator size="small" color="#737373" />
+                        <Text className="text-xs text-muted-foreground">Checking daily queue status...</Text>
+                      </View>
+                    ) : activeDailyStatus ? (
+                      <>
+                        <View className="flex-row items-center justify-between gap-2">
+                          <View className="flex-row items-center gap-1.5">
+                            <AppIcon
+                              name={activeDailyStatus.is_warning_reached ? "alert-circle-outline" : "time-outline"}
+                              size={15}
+                              color={activeDailyStatus.is_warning_reached ? "#d97706" : "#0f766e"}
+                            />
+                            <Text className="text-xs font-semibold text-foreground">
+                              Queue #{activeDailyStatus.next_slot_queue_number} for {selectedTime}
+                            </Text>
+                          </View>
+                          <Text className="text-[11px] font-medium text-muted-foreground">
+                            {activeDailyStatus.total_scheduled_today} / {activeDailyStatus.daily_warning_limit} today
+                          </Text>
+                        </View>
+                        <Text className="text-[11px] leading-4 text-muted-foreground">
+                          {activeDailyStatus.is_warning_reached
+                            ? `There are already ${activeDailyStatus.total_scheduled_today} users appointed on this date. You can still continue if you need this slot.`
+                            : `${activeDailyStatus.slot_scheduled_count} scheduled in the ${selectedTime} time slot so far.`}
+                        </Text>
+                      </>
+                    ) : null}
+                  </View>
+                )}
+
+                <View className="gap-2">
                   <Text className="text-sm font-medium text-foreground">Reason or notes <Text className="text-muted-foreground">(optional)</Text></Text>
                   <TextInput value={reason} onChangeText={setReason} placeholder="What would you like to discuss?" placeholderTextColor="#8a8a8a" multiline numberOfLines={3} textAlignVertical="top" className="min-h-20 rounded-md border border-border bg-field-background px-3 py-2.5 text-sm text-foreground" />
                 </View>
@@ -374,6 +477,7 @@ export function AppointmentBookingSheet({ visible, onClose, onCreated }: Appoint
             setSelectedDate(date);
             setError(null);
             setStaffWarningAcknowledgedForDate(null);
+            setCapacityWarningAcknowledgedForDate(null);
             if (assignedStaff?.user_id) {
               const check = checkStaffAvailability(date, assignedStaff, staffSchedule);
               if (!check.isAvailable) {
@@ -393,6 +497,13 @@ export function AppointmentBookingSheet({ visible, onClose, onCreated }: Appoint
           onProceed={async () => {
             setShowStaffWarningModal(false);
             setStaffWarningAcknowledgedForDate(selectedDateKey);
+            if (
+              activeDailyStatus?.is_warning_reached &&
+              capacityWarningAcknowledgedForDate !== selectedDateKey
+            ) {
+              setShowCapacityWarningModal(true);
+              return;
+            }
             await executeBooking();
           }}
           onChangeDate={() => {
@@ -400,6 +511,27 @@ export function AppointmentBookingSheet({ visible, onClose, onCreated }: Appoint
             setIsDatePickerOpen(true);
           }}
           onClose={() => setShowStaffWarningModal(false)}
+        />
+      )}
+
+      {showCapacityWarningModal && activeDailyStatus && (
+        <DailyCapacityWarningModal
+          visible={showCapacityWarningModal}
+          scheduledCount={activeDailyStatus.total_scheduled_today}
+          dailyLimit={activeDailyStatus.daily_warning_limit}
+          selectedDate={selectedDate}
+          selectedTime={selectedTime}
+          nextQueueNumber={activeDailyStatus.next_slot_queue_number}
+          onProceed={async () => {
+            setShowCapacityWarningModal(false);
+            setCapacityWarningAcknowledgedForDate(selectedDateKey);
+            await executeBooking();
+          }}
+          onChangeDate={() => {
+            setShowCapacityWarningModal(false);
+            setIsDatePickerOpen(true);
+          }}
+          onClose={() => setShowCapacityWarningModal(false)}
         />
       )}
     </Modal>

@@ -227,15 +227,20 @@ async function updateLocalRecordSynced(
   const now = new Date().toISOString();
 
   if (actionType === "CREATE_APPOINTMENT") {
-    const serverApptId =
-      responseData?.appointment_id ||
-      responseData?.data?.appointment_id ||
-      responseData?.result?.appointment_id;
+    const serverRecord = responseData?.data || responseData?.result || responseData;
+    const serverApptId = serverRecord?.appointment_id;
     const lookupId = tempId || payload.appointment_id || payload.id;
     if (serverApptId && lookupId) {
       await db.runAsync(
-        `UPDATE appointments SET appointment_id = ?, sync_status = 'synced', updated_at = ? WHERE appointment_id = ?`,
-        [serverApptId, now, lookupId]
+        `UPDATE appointments SET appointment_id = ?, queue_number = ?, slot_queue_number = ?, slot_total = ?, sync_status = 'synced', updated_at = ? WHERE appointment_id = ?`,
+        [
+          serverApptId,
+          serverRecord?.queue_number ?? null,
+          serverRecord?.slot_queue_number ?? null,
+          serverRecord?.slot_total ?? null,
+          now,
+          lookupId,
+        ]
       );
       return serverApptId;
     }

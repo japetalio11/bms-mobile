@@ -587,12 +587,13 @@ export default function DashboardScreen(): JSX.Element {
                 ? "Date to be confirmed"
                 : date.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
               const timeLabel = appointment.appointment_time || "Time to be confirmed";
+              const queueNumber = appointment.slot_queue_number ?? appointment.queue_number ?? null;
               return (
                 <Pressable
                   key={appointment.appointment_id}
                   onPress={() => router.push({ pathname: "/(tabs)/appointment-detail", params: { id: appointment.appointment_id } })}
                   accessibilityRole="button"
-                  accessibilityLabel={`${appointment.appointment_type}, ${dateLabel}, ${timeLabel}`}
+                  accessibilityLabel={`${appointment.appointment_type}, ${dateLabel}, ${timeLabel}${queueNumber ? `, Queue number ${queueNumber}` : ""}`}
                   className="flex-row gap-3 active:opacity-80"
                 >
                   <View className="w-12 items-end pt-4">
@@ -602,7 +603,20 @@ export default function DashboardScreen(): JSX.Element {
                   </View>
                   <View className="min-h-40 flex-1 justify-between rounded-[16px] p-4" style={{ backgroundColor: "#302f22" }}>
                     <View className="gap-2">
-                      <Text className="text-sm" style={{ color: "#b9b48a" }}>{timeLabel}</Text>
+                      <View className="flex-row items-center justify-between gap-2 flex-wrap">
+                        <Text className="text-sm" style={{ color: "#b9b48a" }}>{timeLabel}</Text>
+                        {appointmentTab === "upcoming" && queueNumber ? (
+                          <View
+                            className="flex-row items-center gap-1 rounded-full px-2.5 py-0.5"
+                            style={{ backgroundColor: "#fffe8c" }}
+                          >
+                            <Ionicons name="people-outline" size={12} weight="bold" color="#171717" />
+                            <Text className="text-[11px] font-bold" style={{ color: "#171717" }}>
+                              Queue #{queueNumber} for {timeLabel}
+                            </Text>
+                          </View>
+                        ) : null}
+                      </View>
                       <Text className="text-base font-semibold leading-6" style={{ color: "#f5f1c4" }} numberOfLines={2}>{appointment.appointment_type}</Text>
                     </View>
                     <View className="flex-row items-center justify-between gap-3">

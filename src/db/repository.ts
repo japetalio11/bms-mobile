@@ -526,8 +526,8 @@ export async function saveAppointmentsLocal(
     }
 
     await db.runAsync(
-      `INSERT OR REPLACE INTO appointments (appointment_id, user_id, facility_id, appointment_date, appointment_time, appointment_type, reason, status, version, sync_status, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO appointments (appointment_id, user_id, facility_id, appointment_date, appointment_time, appointment_type, reason, status, version, sync_status, updated_at, queue_number, slot_queue_number, slot_total)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         appt.appointment_id,
         appt.user_id,
@@ -540,6 +540,9 @@ export async function saveAppointmentsLocal(
         (appt as any).version || 1,
         isFromBackend ? "synced" : "pending",
         now,
+        appt.queue_number ?? null,
+        appt.slot_queue_number ?? null,
+        appt.slot_total ?? null,
       ]
     );
   }
@@ -562,11 +565,14 @@ export async function createAppointmentLocal(
     appointment_type: payload.appointment_type,
     reason: payload.reason,
     status: payload.status || "scheduled",
+    queue_number: payload.queue_number ?? null,
+    slot_queue_number: payload.slot_queue_number ?? null,
+    slot_total: payload.slot_total ?? null,
   };
 
   await db.runAsync(
-    `INSERT INTO appointments (appointment_id, user_id, facility_id, appointment_date, appointment_time, appointment_type, reason, status, version, sync_status, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+    `INSERT INTO appointments (appointment_id, user_id, facility_id, appointment_date, appointment_time, appointment_type, reason, status, version, sync_status, updated_at, queue_number, slot_queue_number, slot_total)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`,
     [
       record.appointment_id,
       record.user_id,
@@ -578,6 +584,9 @@ export async function createAppointmentLocal(
       record.status,
       isOnline ? "synced" : "pending",
       now,
+      record.queue_number ?? null,
+      record.slot_queue_number ?? null,
+      record.slot_total ?? null,
     ]
   );
 
