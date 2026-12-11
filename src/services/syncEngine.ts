@@ -1,6 +1,7 @@
-import { API_BASE_URL } from "../config/api";
+import { API_BASE_URL, formatFormDataFile, uploadLabFileApi } from "../config/api";
 import { getDatabase } from "../db/db";
 import { getPendingSyncItems, markSyncItemSuccess, markSyncItemFailed } from "../db/repository";
+import { removePendingUploadFile } from "../lib/fileCache";
 import { getSecureToken } from "../lib/secureStorage";
 
 export type SyncEvent = {
@@ -66,10 +67,20 @@ export async function triggerOutboxSync(
           !payload.file_url
         ) {
           try {
-            const fileUrl = await uploadLocalFile(payload.localFileUri, token);
+            const fileUrl = await uploadLocalFile(
+              payload.localFileUri,
+              token,
+              payload.fileName,
+              payload.mimeType
+            );
             payload.file_url = fileUrl;
           } catch (uploadErr: any) {
             await markSyncItemFailed(item.id, uploadErr.message || "File upload failed");
+            emitSyncEvent({
+              type: "item_failed",
+              actionType: item.action_type,
+              error: uploadErr.message || "File upload failed",
+            });
             continue;
           }
         }
@@ -89,8 +100,13 @@ export async function triggerOutboxSync(
         delete cleanPayload.localFileUri;
         delete cleanPayload.localAvatarUri;
         delete cleanPayload.fileSizeBytes;
-        const tempId = cleanPayload.temp_id || cleanPayload.appointment_id || cleanPayload.screening_id;
+        delete cleanPayload.fileName;
+        delete cleanPayload.mimeType;
+        const tempId = cleanPayload.temp_id || cleanPayload.appointment_id || cleanPayload.screening_id || cleanPayload.log_id;
         delete cleanPayload.temp_id;
+        if (item.action_type === "CREATE_SELF_MONITORING") {
+          delete cleanPayload.log_id;
+        }
 
         const isDeleteAction = item.method.toUpperCase() === "DELETE";
         const requestOptions: RequestInit = {
@@ -115,6 +131,9 @@ export async function triggerOutboxSync(
 
           await markSyncItemSuccess(item.id);
           const serverId = await updateLocalRecordSynced(db, item.action_type, payload, resData, tempId);
+          if (item.action_type === "CREATE_LAB_SCREENING" && payload.localFileUri) {
+            await removePendingUploadFile(payload.localFileUri);
+          }
 
           emitSyncEvent({
             type: "item_synced",
@@ -153,32 +172,21 @@ export async function triggerOutboxSync(
   }
 }
 
-async function uploadLocalFile(localFileUri: string, token: string): Promise<string> {
+async function uploadLocalFile(
+  localFileUri: string,
+  token: string,
+  fileName?: string,
+  mimeType?: string
+): Promise<string> {
   const formData = new FormData();
-  const filename = localFileUri.split("/").pop() || "lab_file.jpg";
-  const match = /\.(\w+)$/.exec(filename);
-  const type = match ? `image/${match[1]}` : "image/jpeg";
-
-  formData.append("file", {
-    uri: localFileUri,
-    name: filename,
-    type,
-  } as any);
-
-  const response = await fetch(`${API_BASE_URL}/api/v1/lab-screening/upload`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-    },
-    body: formData,
-  });
-
-  const data = await response.json();
-  if (!response.ok) {
-    throw new Error(data.error || "Failed to upload file to storage");
+  const fileToUpload = formatFormDataFile(localFileUri, fileName, mimeType);
+  formData.append("file", fileToUpload as any);
+  const data = await uploadLabFileApi(formData, token);
+  const fileUrl = data.file_url || data.fileUrl;
+  if (!fileUrl) {
+    throw new Error("Failed to upload file to storage");
   }
-
-  return data.fileUrl || data.url || data.file_url;
+  return fileUrl;
 }
 
 async function uploadAvatarFile(localUri: string, token: string): Promise<string> {
@@ -219,15 +227,20 @@ async function updateLocalRecordSynced(
   const now = new Date().toISOString();
 
   if (actionType === "CREATE_APPOINTMENT") {
-    const serverApptId =
-      responseData?.appointment_id ||
-      responseData?.data?.appointment_id ||
-      responseData?.result?.appointment_id;
+    const serverRecord = responseData?.data || responseData?.result || responseData;
+    const serverApptId = serverRecord?.appointment_id;
     const lookupId = tempId || payload.appointment_id || payload.id;
     if (serverApptId && lookupId) {
       await db.runAsync(
-        `UPDATE appointments SET appointment_id = ?, sync_status = 'synced', updated_at = ? WHERE appointment_id = ?`,
-        [serverApptId, now, lookupId]
+        `UPDATE appointments SET appointment_id = ?, queue_number = ?, slot_queue_number = ?, slot_total = ?, sync_status = 'synced', updated_at = ? WHERE appointment_id = ?`,
+        [
+          serverApptId,
+          serverRecord?.queue_number ?? null,
+          serverRecord?.slot_queue_number ?? null,
+          serverRecord?.slot_total ?? null,
+          now,
+          lookupId,
+        ]
       );
       return serverApptId;
     }
@@ -257,7 +270,7 @@ async function updateLocalRecordSynced(
     const lookupId = tempId || payload.screening_id;
     if (lookupId) {
       await db.runAsync(
-        `UPDATE lab_screenings SET screening_id = ?, file_url = ?, upload_status = 'synced', sync_status = 'synced', updated_at = ? WHERE screening_id = ?`,
+        `UPDATE lab_screenings SET screening_id = ?, file_url = ?, local_file_uri = NULL, upload_status = 'synced', sync_status = 'synced', updated_at = ? WHERE screening_id = ?`,
         [
           serverScreeningId || lookupId,
           payload.file_url || null,
@@ -314,6 +327,22 @@ async function updateLocalRecordSynced(
         );
       }
       return payload.user_id;
+    }
+  } else if (actionType === "CREATE_SELF_MONITORING") {
+    const serverLogId = responseData?.data?.log_id || responseData?.log_id;
+    const lookupId = tempId || payload.log_id;
+    if (serverLogId && lookupId) {
+      await db.runAsync(
+        `UPDATE self_monitoring_logs SET log_id = ?, sync_status = 'synced', updated_at = ? WHERE log_id = ?`,
+        [serverLogId, now, lookupId]
+      );
+      return serverLogId;
+    }
+  } else if (actionType === "DELETE_SELF_MONITORING") {
+    const logId = payload.log_id || tempId;
+    if (logId) {
+      await db.runAsync(`DELETE FROM self_monitoring_logs WHERE log_id = ?`, [logId]);
+      return logId;
     }
   } else if (actionType === "MARK_NOTIFICATION_READ") {
     const notifId = payload.notification_id || tempId;

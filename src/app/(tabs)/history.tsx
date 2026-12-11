@@ -209,12 +209,13 @@ export default function HistoryScreen(): JSX.Element {
                     : "Date to be confirmed";
                   const timeParts = time.split(" ");
                   const status = appointment.status || "Scheduled";
+                  const queueNumber = appointment.slot_queue_number ?? appointment.queue_number ?? null;
                   return (
                     <Pressable
                       key={appointment.appointment_id}
                       onPress={() => router.push({ pathname: "/(tabs)/appointment-detail", params: { id: appointment.appointment_id } })}
                       accessibilityRole="button"
-                      accessibilityLabel={`${appointment.appointment_type}, ${dateLabel}, ${time}`}
+                      accessibilityLabel={`${appointment.appointment_type}, ${dateLabel}, ${time}${queueNumber ? `, Queue number ${queueNumber}` : ""}`}
                       className="flex-row gap-3 active:opacity-80"
                     >
                       <View className="w-12 items-end pt-4">
@@ -229,7 +230,7 @@ export default function HistoryScreen(): JSX.Element {
                         style={{ backgroundColor: "#302f22" }}
                       >
                         <View className="gap-2">
-                          <View className="flex-row items-center justify-between">
+                          <View className="flex-row items-center justify-between gap-2 flex-wrap">
                             <Text className="text-sm" style={{ color: "#b9b48a" }}>{time}</Text>
                             {((appointment as any).sync_status === "pending" || appointment.appointment_id.startsWith("appt_local_")) && (
                               <View className="flex-row items-center gap-1 bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 rounded-full">
@@ -238,6 +239,18 @@ export default function HistoryScreen(): JSX.Element {
                               </View>
                             )}
                           </View>
+                          {activeTab === "upcoming" && queueNumber ? (
+                            <View
+                              className="self-start flex-row items-center gap-1.5 rounded-full px-2.5 py-1"
+                              style={{ backgroundColor: "#fffe8c" }}
+                            >
+                              <AppIcon name="people-outline" size={12} weight="bold" color="#171717" />
+                              <Text className="text-[11px] font-bold" style={{ color: "#171717" }}>
+                                Queue #{queueNumber} for {time}
+                                {appointment.slot_total ? ` (${appointment.slot_total} in slot)` : ""}
+                              </Text>
+                            </View>
+                          ) : null}
                           <Text className="text-base font-semibold leading-6" style={{ color: "#f5f1c4" }} numberOfLines={2}>
                             {appointment.appointment_type}
                           </Text>

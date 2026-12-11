@@ -157,6 +157,34 @@ export default function AppointmentDetailScreen(): JSX.Element {
         ) : appointment ? (
           <>
             <View className="px-5 pt-3 mb-5">
+              {!isCancelled && (appointment.slot_queue_number || appointment.queue_number) ? (
+                <View
+                  className="mb-4 rounded-xl p-4 flex-row items-start gap-3"
+                  style={{ backgroundColor: "#1f1f1f" }}
+                >
+                  <View
+                    className="size-10 rounded-full items-center justify-center shrink-0"
+                    style={{ backgroundColor: "#fffe8c" }}
+                  >
+                    <Ionicons name="people-outline" size={20} weight="bold" color="#171717" />
+                  </View>
+                  <View className="flex-1 gap-1">
+                    <Text className="text-xs font-semibold uppercase tracking-wide" style={{ color: "#fffe8c" }}>
+                      Appointment Queue Notification
+                    </Text>
+                    <Text className="text-base font-bold" style={{ color: "#fafafa" }}>
+                      Queue #{appointment.slot_queue_number ?? appointment.queue_number} for{" "}
+                      {appointment.appointment_time || "your time slot"}
+                    </Text>
+                    <Text className="text-xs leading-5" style={{ color: "#d4d4d8" }}>
+                      {appointment.slot_total
+                        ? `You are #${appointment.slot_queue_number ?? appointment.queue_number} of ${appointment.slot_total} scheduled patients for the ${appointment.appointment_time || "selected"} slot. Please arrive 15 minutes early.`
+                        : `You are #${appointment.slot_queue_number ?? appointment.queue_number} in the queue for your ${appointment.appointment_time || "selected"} appointment. Please arrive 15 minutes early.`}
+                    </Text>
+                  </View>
+                </View>
+              ) : null}
+
               <View className="bg-surface border border-border rounded-xl p-5">
                 <View className="flex-row items-center justify-between mb-4">
                   <View className="flex-row items-center gap-2 flex-1 mr-2">
@@ -180,6 +208,12 @@ export default function AppointmentDetailScreen(): JSX.Element {
                   label="Appointment Time"
                   value={appointment.appointment_time || "To be confirmed"}
                 />
+                {(appointment.slot_queue_number || appointment.queue_number) ? (
+                  <DataRow
+                    label="Queue Position"
+                    value={`Queue #${appointment.slot_queue_number ?? appointment.queue_number} for ${appointment.appointment_time || "slot"}${appointment.slot_total ? ` (${appointment.slot_total} scheduled)` : ""}`}
+                  />
+                ) : null}
                 <DataRow
                   label="Healthcare Facility"
                   value={

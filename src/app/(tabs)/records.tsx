@@ -53,7 +53,7 @@ export default function RecordsScreen(): JSX.Element {
   const { theme } = useUniwind();
   const isDark = theme === "dark";
   const { tab } = useLocalSearchParams<{ tab?: string }>();
-  const { token, motherRecord, refreshProfile } = useAuth();
+  const { token, motherRecord, user, refreshProfile } = useAuth();
   const { isOnline } = useNetwork();
 
   const [selectedMainTab, setSelectedMainTab] = useState(tab === "prescriptions" ? "prescriptions" : "lab");
@@ -231,7 +231,7 @@ export default function RecordsScreen(): JSX.Element {
     setDeleteError(null);
 
     try {
-      await deleteLabScreeningLocal(targetId, isOnline, motherRecord?.mother_id || undefined);
+      await deleteLabScreeningLocal(targetId, isOnline, user?.user_id || motherRecord?.mother_id || undefined);
 
       if (isOnline && token) {
         try {

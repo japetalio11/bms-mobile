@@ -123,13 +123,29 @@ export function UploadRecordSheet({ visible, onClose }: { visible: boolean; onCl
             msg.includes("NetworkError") ||
             msg.includes("timeout");
           if (isNetworkError) {
-            await createLabScreeningLocal(payload, selectedFile.uri, selectedFile.size || null, false, motherId);
+            await createLabScreeningLocal(
+              payload,
+              selectedFile.uri,
+              selectedFile.size || null,
+              false,
+              motherId,
+              user.user_id,
+              { fileName: selectedFile.name, mimeType: selectedFile.mimeType }
+            );
           } else {
             throw apiErr;
           }
         }
       } else {
-        await createLabScreeningLocal(payload, selectedFile.uri, selectedFile.size || null, false, motherId);
+        await createLabScreeningLocal(
+          payload,
+          selectedFile.uri,
+          selectedFile.size || null,
+          false,
+          motherId,
+          user.user_id,
+          { fileName: selectedFile.name, mimeType: selectedFile.mimeType }
+        );
       }
       toast.show({
         label: isOnline ? "Record uploaded successfully" : "Record saved offline",
@@ -245,8 +261,8 @@ export function UploadRecordSheet({ visible, onClose }: { visible: boolean; onCl
               </View>
 
               <View className="mt-6 flex-row items-center justify-between gap-3">
-                <Button variant="outline" className="min-w-[104px] rounded-md" onPress={() => resetSheet()} isDisabled={isLoading}>
-                  <Button.Label>Cancel</Button.Label>
+                <Button variant="outline" className="min-w-[104px] rounded-md" onPress={() => setStep("file")} isDisabled={isLoading}>
+                  <Button.Label>Back</Button.Label>
                 </Button>
                 <Button variant="primary" className="min-w-[160px] rounded-md bg-[#fffe8c]" onPress={submitRecord} isDisabled={isLoading}>
                   {isLoading ? <ActivityIndicator color="#171717" size="small" /> : <AppIcon name="cloud-upload-outline" size={17} weight="bold" color="#171717" />}

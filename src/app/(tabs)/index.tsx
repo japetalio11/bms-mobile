@@ -16,9 +16,9 @@ import { useRouter, useFocusEffect } from "expo-router";
 import { AppIcon as Ionicons } from "../../components/AppIcon";
 import { useAuth } from "../../context/UserContext";
 import { useNetwork } from "../../context/NetworkContext";
-import { getAppointmentsByUserApi, getSupplementsByMotherApi } from "../../config/api";
-import type { AppointmentRecord, SupplementRecord } from "../../config/api";
-import { getAppointmentsLocal, getSupplementsLocal, saveAppointmentsLocal, saveSupplementsLocal } from "../../db/repository";
+import { getAppointmentsByUserApi, getSupplementsByMotherApi, getMySelfMonitoringLogsApi } from "../../config/api";
+import type { AppointmentRecord, SupplementRecord, SelfMonitoringLogRecord } from "../../config/api";
+import { getAppointmentsLocal, getSupplementsLocal, saveAppointmentsLocal, saveSupplementsLocal, getSelfMonitoringLogsLocal, saveSelfMonitoringLogsLocal } from "../../db/repository";
 import { subscribeSyncEvents } from "../../services/syncEngine";
 import { getWeekMilestone, PREGNANCY_WEEKS } from "../../lib/pregnancyTimeline";
 import { getLoggedDoseIds, localDoseDate, setLoggedDoseIds } from "../../lib/doseLog";
@@ -39,6 +39,7 @@ export default function DashboardScreen(): JSX.Element {
   const { isOnline } = useNetwork();
   const [appointments, setAppointments] = useState<AppointmentRecord[]>([]);
   const [prescriptions, setPrescriptions] = useState<SupplementRecord[]>([]);
+  const [selfMonitoringLogs, setSelfMonitoringLogs] = useState<SelfMonitoringLogRecord[]>([]);
   const [todayDoseIds, setTodayDoseIds] = useState<string[]>([]);
   const [doseLogDate, setDoseLogDate] = useState(localDoseDate);
   const [doseLogBusy, setDoseLogBusy] = useState(false);
@@ -192,20 +193,48 @@ export default function DashboardScreen(): JSX.Element {
     }
   }, [user?.user_id]);
 
+  const loadSelfMonitoring = useCallback(async () => {
+    const motherId = motherRecord?.mother_id || undefined;
+    try {
+      const localLogs = await getSelfMonitoringLogsLocal(motherId);
+      setSelfMonitoringLogs(localLogs);
+    } catch (error) {
+      console.warn("Could not read saved monitoring logs:", error);
+    }
+    if (isOnline && token) {
+      try {
+        const fresh = await getMySelfMonitoringLogsApi(token);
+        const currentLocal = await getSelfMonitoringLogsLocal(motherId);
+        const pendingLocal = currentLocal.filter((l) => l.sync_status === "pending");
+        const freshIds = new Set(fresh.map((l) => l.log_id));
+        const merged = [...pendingLocal.filter((p) => !freshIds.has(p.log_id)), ...fresh];
+        setSelfMonitoringLogs(merged);
+        if (fresh.length > 0) {
+          await saveSelfMonitoringLogsLocal(fresh, motherId);
+        }
+      } catch (error) {
+        console.warn("Could not refresh self-monitoring logs:", error);
+      }
+    }
+  }, [motherRecord?.mother_id, isOnline, token]);
+
   useEffect(() => {
     const unsubscribe = subscribeSyncEvents((event) => {
       if (
         event.type === "sync_completed" ||
         event.actionType === "CREATE_APPOINTMENT" ||
         event.actionType === "CANCEL_APPOINTMENT" ||
-        event.actionType === "UPDATE_SUPPLEMENT"
+        event.actionType === "UPDATE_SUPPLEMENT" ||
+        event.actionType === "CREATE_SELF_MONITORING" ||
+        event.actionType === "DELETE_SELF_MONITORING"
       ) {
         void loadAppointments();
         void loadPrescriptions();
+        void loadSelfMonitoring();
       }
     });
     return () => unsubscribe();
-  }, [loadAppointments, loadPrescriptions]);
+  }, [loadAppointments, loadPrescriptions, loadSelfMonitoring]);
 
   useFocusEffect(
     useCallback(() => {
@@ -215,12 +244,13 @@ export default function DashboardScreen(): JSX.Element {
         void loadAppointments();
         void loadPrescriptions();
         void loadDoseLog();
+        void loadSelfMonitoring();
       }, 50);
       return () => {
         isCurrent = false;
         clearTimeout(timer);
       };
-    }, [loadAppointments, loadPrescriptions, loadDoseLog])
+    }, [loadAppointments, loadPrescriptions, loadDoseLog, loadSelfMonitoring])
   );
 
   const prescriptionProgress = useMemo(() => {
@@ -271,11 +301,25 @@ export default function DashboardScreen(): JSX.Element {
 
   const shownAppointments = appointmentGroups[appointmentTab].slice(0, 3);
 
+  const todayMonitoringSummary = useMemo(() => {
+    const todayKey = localDoseDate();
+    const matchToday = selfMonitoringLogs.filter((item) => {
+      const d = new Date(item.recorded_date);
+      if (Number.isNaN(d.getTime())) return false;
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      return key === todayKey;
+    });
+    return {
+      morning: matchToday.find((item) => item.period === "morning") ?? null,
+      evening: matchToday.find((item) => item.period === "evening") ?? null,
+    };
+  }, [selfMonitoringLogs]);
+
   const onRefresh = async () => {
     triggerLightHaptic();
     setIsRefreshing(true);
     try {
-      await Promise.all([refreshProfile(), loadAppointments(), loadPrescriptions(), loadDoseLog()]);
+      await Promise.all([refreshProfile(), loadAppointments(), loadPrescriptions(), loadDoseLog(), loadSelfMonitoring()]);
     } finally {
       setIsRefreshing(false);
     }
@@ -390,6 +434,59 @@ export default function DashboardScreen(): JSX.Element {
 
         <View className="gap-3 px-4 pt-8">
           <View className="min-h-11 flex-row items-center justify-between">
+            <Text className="text-base font-semibold text-foreground">Daily BP Monitoring</Text>
+            <Pressable
+              onPress={() => {
+                triggerLightHaptic();
+                router.push("/(tabs)/monitoring" as never);
+              }}
+              accessibilityRole="link"
+              className="min-h-11 justify-center active:opacity-70"
+            >
+              <Text className="text-sm font-medium" style={{ color: "#8a8100" }}>Open tab</Text>
+            </Pressable>
+          </View>
+          <Pressable
+            onPress={() => {
+              triggerLightHaptic();
+              router.push("/(tabs)/monitoring" as never);
+            }}
+            accessibilityRole="button"
+            className="rounded-[18px] bg-[#1f1f1f] p-4 gap-3 active:opacity-90"
+          >
+            <View className="flex-row items-center justify-between">
+              <Text className="text-sm font-semibold text-[#f5f5f5]">Today&apos;s AM / PM Blood Pressure</Text>
+              <Text className="text-xs font-medium text-[#fffe8c]">Self-log</Text>
+            </View>
+            <View className="flex-row gap-2.5">
+              <View className="flex-1 rounded-xl bg-[#303030] p-3 gap-1">
+                <View className="flex-row items-center gap-1.5">
+                  <Ionicons name="sunny-outline" size={15} weight="bold" color="#fffe8c" />
+                  <Text className="text-xs font-medium text-[#d4d4d8]">Morning</Text>
+                </View>
+                <Text className="text-base font-semibold text-[#fafafa]">
+                  {todayMonitoringSummary.morning
+                    ? `${todayMonitoringSummary.morning.bp_systolic}/${todayMonitoringSummary.morning.bp_diastolic} mmHg`
+                    : "Tap to log AM"}
+                </Text>
+              </View>
+              <View className="flex-1 rounded-xl bg-[#303030] p-3 gap-1">
+                <View className="flex-row items-center gap-1.5">
+                  <Ionicons name="moon-outline" size={15} weight="bold" color="#c4b5fd" />
+                  <Text className="text-xs font-medium text-[#d4d4d8]">Evening</Text>
+                </View>
+                <Text className="text-base font-semibold text-[#fafafa]">
+                  {todayMonitoringSummary.evening
+                    ? `${todayMonitoringSummary.evening.bp_systolic}/${todayMonitoringSummary.evening.bp_diastolic} mmHg`
+                    : "Tap to log PM"}
+                </Text>
+              </View>
+            </View>
+          </Pressable>
+        </View>
+
+        <View className="gap-3 px-4 pt-8">
+          <View className="min-h-11 flex-row items-center justify-between">
             <Text className="text-base font-semibold text-foreground">Your prescriptions</Text>
             <Pressable
               onPress={() => router.push({ pathname: "/(tabs)/records", params: { tab: "prescriptions" } })}
@@ -490,12 +587,13 @@ export default function DashboardScreen(): JSX.Element {
                 ? "Date to be confirmed"
                 : date.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
               const timeLabel = appointment.appointment_time || "Time to be confirmed";
+              const queueNumber = appointment.slot_queue_number ?? appointment.queue_number ?? null;
               return (
                 <Pressable
                   key={appointment.appointment_id}
                   onPress={() => router.push({ pathname: "/(tabs)/appointment-detail", params: { id: appointment.appointment_id } })}
                   accessibilityRole="button"
-                  accessibilityLabel={`${appointment.appointment_type}, ${dateLabel}, ${timeLabel}`}
+                  accessibilityLabel={`${appointment.appointment_type}, ${dateLabel}, ${timeLabel}${queueNumber ? `, Queue number ${queueNumber}` : ""}`}
                   className="flex-row gap-3 active:opacity-80"
                 >
                   <View className="w-12 items-end pt-4">
@@ -505,7 +603,20 @@ export default function DashboardScreen(): JSX.Element {
                   </View>
                   <View className="min-h-40 flex-1 justify-between rounded-[16px] p-4" style={{ backgroundColor: "#302f22" }}>
                     <View className="gap-2">
-                      <Text className="text-sm" style={{ color: "#b9b48a" }}>{timeLabel}</Text>
+                      <View className="flex-row items-center justify-between gap-2 flex-wrap">
+                        <Text className="text-sm" style={{ color: "#b9b48a" }}>{timeLabel}</Text>
+                        {appointmentTab === "upcoming" && queueNumber ? (
+                          <View
+                            className="flex-row items-center gap-1 rounded-full px-2.5 py-0.5"
+                            style={{ backgroundColor: "#fffe8c" }}
+                          >
+                            <Ionicons name="people-outline" size={12} weight="bold" color="#171717" />
+                            <Text className="text-[11px] font-bold" style={{ color: "#171717" }}>
+                              Queue #{queueNumber} for {timeLabel}
+                            </Text>
+                          </View>
+                        ) : null}
+                      </View>
                       <Text className="text-base font-semibold leading-6" style={{ color: "#f5f1c4" }} numberOfLines={2}>{appointment.appointment_type}</Text>
                     </View>
                     <View className="flex-row items-center justify-between gap-3">

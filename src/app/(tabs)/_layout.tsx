@@ -48,6 +48,13 @@ export default function TabsLayout(): JSX.Element {
         }}
       />
       <Tabs.Screen
+        name="monitoring"
+        options={{
+          title: "Monitoring",
+          tabBarIcon: ({ color, size }) => <TabIcon name="fitness-outline" color={color} size={size} weight="bold" />,
+        }}
+      />
+      <Tabs.Screen
         name="records"
         options={{
           title: "EHR Records",

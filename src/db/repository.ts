@@ -19,6 +19,7 @@ import {
   decryptSensitiveText,
   encryptObject,
 } from "../lib/crypto";
+import { persistPendingUploadFile } from "../lib/fileCache";
 
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
 
@@ -83,14 +84,29 @@ export async function enqueueSyncAction(
 
 export async function getPendingSyncItems(userId?: string): Promise<SyncQueueItem[]> {
   const db = await getDatabase();
-  const rows = userId
-    ? await db.getAllAsync<SyncQueueItem>(
-        `SELECT * FROM sync_queue WHERE status = 'pending' AND (user_id = ? OR user_id IS NULL OR user_id = '') ORDER BY created_at ASC`,
+  let rows: SyncQueueItem[] = [];
+  if (userId) {
+    const motherRow = await db
+      .getFirstAsync<{ mother_id?: string }>(
+        `SELECT mother_id FROM mother_records WHERE user_id = ? LIMIT 1`,
         [userId]
       )
-    : await db.getAllAsync<SyncQueueItem>(
-        `SELECT * FROM sync_queue WHERE status = 'pending' ORDER BY created_at ASC`
-      );
+      .catch(() => null);
+    const linkedMotherId = motherRow?.mother_id;
+    rows = linkedMotherId
+      ? await db.getAllAsync<SyncQueueItem>(
+          `SELECT * FROM sync_queue WHERE status = 'pending' AND (user_id = ? OR user_id = ? OR user_id IS NULL OR user_id = '') ORDER BY created_at ASC`,
+          [userId, linkedMotherId]
+        )
+      : await db.getAllAsync<SyncQueueItem>(
+          `SELECT * FROM sync_queue WHERE status = 'pending' AND (user_id = ? OR user_id IS NULL OR user_id = '') ORDER BY created_at ASC`,
+          [userId]
+        );
+  } else {
+    rows = await db.getAllAsync<SyncQueueItem>(
+      `SELECT * FROM sync_queue WHERE status = 'pending' ORDER BY created_at ASC`
+    );
+  }
 
   const decryptedItems: SyncQueueItem[] = [];
   for (const row of rows) {
@@ -510,8 +526,8 @@ export async function saveAppointmentsLocal(
     }
 
     await db.runAsync(
-      `INSERT OR REPLACE INTO appointments (appointment_id, user_id, facility_id, appointment_date, appointment_time, appointment_type, reason, status, version, sync_status, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO appointments (appointment_id, user_id, facility_id, appointment_date, appointment_time, appointment_type, reason, status, version, sync_status, updated_at, queue_number, slot_queue_number, slot_total)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         appt.appointment_id,
         appt.user_id,
@@ -524,6 +540,9 @@ export async function saveAppointmentsLocal(
         (appt as any).version || 1,
         isFromBackend ? "synced" : "pending",
         now,
+        appt.queue_number ?? null,
+        appt.slot_queue_number ?? null,
+        appt.slot_total ?? null,
       ]
     );
   }
@@ -546,11 +565,14 @@ export async function createAppointmentLocal(
     appointment_type: payload.appointment_type,
     reason: payload.reason,
     status: payload.status || "scheduled",
+    queue_number: payload.queue_number ?? null,
+    slot_queue_number: payload.slot_queue_number ?? null,
+    slot_total: payload.slot_total ?? null,
   };
 
   await db.runAsync(
-    `INSERT INTO appointments (appointment_id, user_id, facility_id, appointment_date, appointment_time, appointment_type, reason, status, version, sync_status, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+    `INSERT INTO appointments (appointment_id, user_id, facility_id, appointment_date, appointment_time, appointment_type, reason, status, version, sync_status, updated_at, queue_number, slot_queue_number, slot_total)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`,
     [
       record.appointment_id,
       record.user_id,
@@ -562,6 +584,9 @@ export async function createAppointmentLocal(
       record.status,
       isOnline ? "synced" : "pending",
       now,
+      record.queue_number ?? null,
+      record.slot_queue_number ?? null,
+      record.slot_total ?? null,
     ]
   );
 
@@ -859,7 +884,9 @@ export async function createLabScreeningLocal(
   localFileUri: string | null,
   fileSizeBytes: number | null,
   isOnline: boolean,
-  motherId?: string
+  motherId?: string,
+  userId?: string,
+  fileMetadata?: { fileName?: string; mimeType?: string }
 ): Promise<LabScreeningRecord> {
   if (fileSizeBytes && fileSizeBytes > MAX_FILE_SIZE_BYTES) {
     throw new Error(
@@ -870,6 +897,10 @@ export async function createLabScreeningLocal(
   const db = await getDatabase();
   const screeningId = payload.screening_id || `lab_local_${Date.now()}`;
   const now = new Date().toISOString();
+  const persistedUri =
+    !isOnline && localFileUri && !payload.file_url
+      ? await persistPendingUploadFile(localFileUri, fileMetadata?.fileName)
+      : localFileUri;
 
   const record: LabScreeningRecord = {
     screening_id: screeningId,
@@ -896,9 +927,9 @@ export async function createLabScreeningLocal(
       record.screening_type,
       encResult,
       record.file_url || null,
-      localFileUri || null,
+      persistedUri || null,
       fileSizeBytes || null,
-      localFileUri && !payload.file_url ? "pending" : "synced",
+      persistedUri && !payload.file_url ? "pending" : "synced",
       record.date_of_screening,
       encRemarks,
       isOnline ? "synced" : "pending",
@@ -907,18 +938,22 @@ export async function createLabScreeningLocal(
   );
 
   if (!isOnline) {
+    const syncUserId = userId || payload.user_id || motherId;
     await enqueueSyncAction(
       "CREATE_LAB_SCREENING",
       "/api/v1/lab-screening/register",
       "POST",
       {
         ...payload,
+        user_id: userId || payload.user_id,
         mother_id: motherId || payload.mother_id,
         screening_id: screeningId,
-        localFileUri,
+        localFileUri: persistedUri,
         fileSizeBytes,
+        fileName: fileMetadata?.fileName,
+        mimeType: fileMetadata?.mimeType,
       },
-      payload.user_id || motherId
+      syncUserId
     );
   }
 
@@ -1232,6 +1267,155 @@ export async function markNotificationReadLocal(
       `/api/v1/notification/read/${notificationId}`,
       "PUT",
       { notification_id: notificationId },
+      userId
+    );
+  }
+}
+
+
+export async function getSelfMonitoringLogsLocal(
+  motherId?: string
+): Promise<import("../config/api").SelfMonitoringLogRecord[]> {
+  const db = await getDatabase();
+  const rows = motherId
+    ? await db.getAllAsync<any>(
+        `SELECT * FROM self_monitoring_logs WHERE mother_id = ? ORDER BY recorded_date DESC, created_at DESC`,
+        [motherId]
+      )
+    : await db.getAllAsync<any>(
+        `SELECT * FROM self_monitoring_logs ORDER BY recorded_date DESC, created_at DESC`
+      );
+
+  return (rows || []).map((row) => ({
+    log_id: row.log_id,
+    mother_id: row.mother_id,
+    pregnancy_id: row.pregnancy_id ?? null,
+    recorded_date: row.recorded_date,
+    period: row.period === "evening" ? "evening" : "morning",
+    bp_systolic: Number(row.bp_systolic),
+    bp_diastolic: Number(row.bp_diastolic),
+    pulse_rate_bpm: row.pulse_rate_bpm !== null && row.pulse_rate_bpm !== undefined ? Number(row.pulse_rate_bpm) : null,
+    weight_kg: row.weight_kg !== null && row.weight_kg !== undefined ? Number(row.weight_kg) : null,
+    temperature_celsius: row.temperature_celsius !== null && row.temperature_celsius !== undefined ? Number(row.temperature_celsius) : null,
+    fetal_movement_count: row.fetal_movement_count !== null && row.fetal_movement_count !== undefined ? Number(row.fetal_movement_count) : null,
+    symptoms: row.symptoms ?? null,
+    notes: row.notes ?? null,
+    sync_status: row.sync_status || "synced",
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  }));
+}
+
+export async function saveSelfMonitoringLogsLocal(
+  logs: import("../config/api").SelfMonitoringLogRecord[],
+  motherId?: string
+) {
+  if (!Array.isArray(logs) || logs.length === 0) return;
+  const db = await getDatabase();
+  const now = new Date().toISOString();
+
+  for (const log of logs) {
+    await db.runAsync(
+      `INSERT OR REPLACE INTO self_monitoring_logs (log_id, mother_id, pregnancy_id, recorded_date, period, bp_systolic, bp_diastolic, pulse_rate_bpm, weight_kg, temperature_celsius, fetal_movement_count, symptoms, notes, sync_status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        log.log_id,
+        log.mother_id || motherId || "",
+        log.pregnancy_id ?? null,
+        log.recorded_date || now,
+        log.period === "evening" ? "evening" : "morning",
+        Number(log.bp_systolic),
+        Number(log.bp_diastolic),
+        log.pulse_rate_bpm ?? null,
+        log.weight_kg !== undefined && log.weight_kg !== null ? Number(log.weight_kg) : null,
+        log.temperature_celsius !== undefined && log.temperature_celsius !== null ? Number(log.temperature_celsius) : null,
+        log.fetal_movement_count ?? null,
+        log.symptoms ?? null,
+        log.notes ?? null,
+        "synced",
+        log.created_at || now,
+        log.updated_at || now,
+      ]
+    );
+  }
+}
+
+export async function createSelfMonitoringLogLocal(
+  payload: import("../config/api").CreateSelfMonitoringPayload,
+  motherId: string,
+  userId?: string,
+  pregnancyId?: string | null
+): Promise<import("../config/api").SelfMonitoringLogRecord> {
+  const db = await getDatabase();
+  const now = new Date().toISOString();
+  const tempId = `self_vital_local_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
+  const record: import("../config/api").SelfMonitoringLogRecord = {
+    log_id: tempId,
+    mother_id: motherId,
+    pregnancy_id: pregnancyId ?? null,
+    recorded_date: payload.recorded_date || now,
+    period: payload.period,
+    bp_systolic: payload.bp_systolic,
+    bp_diastolic: payload.bp_diastolic,
+    pulse_rate_bpm: payload.pulse_rate_bpm ?? null,
+    weight_kg: payload.weight_kg ?? null,
+    temperature_celsius: payload.temperature_celsius ?? null,
+    fetal_movement_count: payload.fetal_movement_count ?? null,
+    symptoms: payload.symptoms ?? null,
+    notes: payload.notes ?? null,
+    sync_status: "pending",
+    created_at: now,
+    updated_at: now,
+  };
+
+  await db.runAsync(
+    `INSERT OR REPLACE INTO self_monitoring_logs (log_id, mother_id, pregnancy_id, recorded_date, period, bp_systolic, bp_diastolic, pulse_rate_bpm, weight_kg, temperature_celsius, fetal_movement_count, symptoms, notes, sync_status, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      record.log_id,
+      record.mother_id || "",
+      record.pregnancy_id ?? null,
+      record.recorded_date,
+      record.period,
+      record.bp_systolic,
+      record.bp_diastolic,
+      record.pulse_rate_bpm ?? null,
+      record.weight_kg ?? null,
+      record.temperature_celsius ?? null,
+      record.fetal_movement_count ?? null,
+      record.symptoms ?? null,
+      record.notes ?? null,
+      "pending",
+      now,
+      now,
+    ]
+  );
+
+  await enqueueSyncAction(
+    "CREATE_SELF_MONITORING",
+    "/api/v1/self-monitoring",
+    "POST",
+    { ...payload, temp_id: tempId, log_id: tempId },
+    userId
+  );
+
+  return record;
+}
+
+export async function deleteSelfMonitoringLogLocal(
+  logId: string,
+  isOnline = true,
+  userId?: string
+) {
+  const db = await getDatabase();
+  await db.runAsync(`DELETE FROM self_monitoring_logs WHERE log_id = ?`, [logId]);
+  if (!isOnline && !logId.startsWith("self_vital_local_")) {
+    await enqueueSyncAction(
+      "DELETE_SELF_MONITORING",
+      `/api/v1/self-monitoring/${encodeURIComponent(logId)}`,
+      "DELETE",
+      { log_id: logId },
       userId
     );
   }

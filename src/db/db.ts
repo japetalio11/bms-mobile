@@ -134,7 +134,10 @@ async function initTables(db: SQLite.SQLiteDatabase) {
       status TEXT,
       version INTEGER DEFAULT 1,
       sync_status TEXT DEFAULT 'synced',
-      updated_at TEXT
+      updated_at TEXT,
+      queue_number INTEGER,
+      slot_queue_number INTEGER,
+      slot_total INTEGER
     );
 
     CREATE TABLE IF NOT EXISTS notifications (
@@ -236,6 +239,25 @@ async function initTables(db: SQLite.SQLiteDatabase) {
       updated_at TEXT
     );
 
+    CREATE TABLE IF NOT EXISTS self_monitoring_logs (
+      log_id TEXT PRIMARY KEY,
+      mother_id TEXT,
+      pregnancy_id TEXT,
+      recorded_date TEXT,
+      period TEXT,
+      bp_systolic INTEGER,
+      bp_diastolic INTEGER,
+      pulse_rate_bpm INTEGER,
+      weight_kg REAL,
+      temperature_celsius REAL,
+      fetal_movement_count INTEGER,
+      symptoms TEXT,
+      notes TEXT,
+      sync_status TEXT DEFAULT 'synced',
+      created_at TEXT,
+      updated_at TEXT
+    );
+
     CREATE TABLE IF NOT EXISTS sync_queue (
       id TEXT PRIMARY KEY,
       user_id TEXT,
@@ -273,6 +295,15 @@ async function initTables(db: SQLite.SQLiteDatabase) {
   } catch {}
   try {
     await db.execAsync("ALTER TABLE mother_records ADD COLUMN creator_json TEXT;");
+  } catch {}
+  try {
+    await db.execAsync("ALTER TABLE appointments ADD COLUMN queue_number INTEGER;");
+  } catch {}
+  try {
+    await db.execAsync("ALTER TABLE appointments ADD COLUMN slot_queue_number INTEGER;");
+  } catch {}
+  try {
+    await db.execAsync("ALTER TABLE appointments ADD COLUMN slot_total INTEGER;");
   } catch {}
 }
 
@@ -316,6 +347,7 @@ function createWebFallbackDatabase() {
       "chat_contacts",
       "delivery_outcomes",
       "newborn_records",
+      "self_monitoring_logs",
       "sync_queue",
     ]) {
       if (
@@ -345,6 +377,7 @@ function createWebFallbackDatabase() {
         else if (table === "appointments") pkField = "appointment_id";
         else if (table === "supplements") pkField = "supplement_id";
         else if (table === "lab_screenings") pkField = "screening_id";
+        else if (table === "self_monitoring_logs") pkField = "log_id";
         else if (table === "sync_queue") pkField = "id";
 
         const item: any = {};
@@ -360,15 +393,19 @@ function createWebFallbackDatabase() {
           item.version = params[8] || 1;
           item.sync_status = params[9] || "pending";
           item.updated_at = params[10];
+          item.queue_number = params.length > 11 ? params[11] : null;
+          item.slot_queue_number = params.length > 12 ? params[12] : null;
+          item.slot_total = params.length > 13 ? params[13] : null;
         } else if (table === "sync_queue") {
           item.id = params[0];
-          item.action_type = params[1];
-          item.endpoint = params[2];
-          item.method = params[3];
-          item.payload = params[4];
-          item.created_at = params[5];
-          item.retry_count = params[6] || 0;
-          item.status = params[7] || "pending";
+          item.user_id = params[1];
+          item.action_type = params[2];
+          item.endpoint = params[3];
+          item.method = params[4];
+          item.payload = params[5];
+          item.created_at = params[6];
+          item.retry_count = params[7] || 0;
+          item.status = params[8] || "pending";
         } else if (table === "supplements") {
           item.supplement_id = params[0];
           item.pregnancy_id = params[1];
@@ -443,6 +480,23 @@ function createWebFallbackDatabase() {
           item.parity = params[5];
           item.pregnancy_status = params[6];
           item.updated_at = params[7];
+        } else if (table === "self_monitoring_logs") {
+          item.log_id = params[0];
+          item.mother_id = params[1];
+          item.pregnancy_id = params[2];
+          item.recorded_date = params[3];
+          item.period = params[4];
+          item.bp_systolic = params[5];
+          item.bp_diastolic = params[6];
+          item.pulse_rate_bpm = params[7];
+          item.weight_kg = params[8];
+          item.temperature_celsius = params[9];
+          item.fetal_movement_count = params[10];
+          item.symptoms = params[11];
+          item.notes = params[12];
+          item.sync_status = params[13] || "synced";
+          item.created_at = params[14];
+          item.updated_at = params[15];
         }
 
         const existingIdx = rows.findIndex((r) => r[pkField] === item[pkField]);
@@ -455,15 +509,26 @@ function createWebFallbackDatabase() {
       } else if (s.startsWith("DELETE")) {
         const pk = params[0];
         const newRows = rows.filter(
-          (r) => r.id !== pk && r.appointment_id !== pk && r.supplement_id !== pk
+          (r) => r.id !== pk && r.appointment_id !== pk && r.supplement_id !== pk && r.log_id !== pk
         );
         await saveTable(table, newRows);
       } else if (s.startsWith("UPDATE")) {
         const pk = params[params.length - 1];
         for (let i = 0; i < rows.length; i++) {
-          if (rows[i].id === pk || rows[i].appointment_id === pk || rows[i].supplement_id === pk) {
+          if (rows[i].id === pk || rows[i].appointment_id === pk || rows[i].supplement_id === pk || rows[i].log_id === pk) {
             if (table === "appointments") {
+              if (sql.includes("appointment_id = ?") && params.length >= 4) {
+                rows[i].appointment_id = params[0];
+                if (sql.includes("queue_number = ?")) {
+                  rows[i].queue_number = params[1];
+                  rows[i].slot_queue_number = params[2];
+                  rows[i].slot_total = params[3];
+                }
+              }
               if (sql.includes("status = 'Cancelled'")) rows[i].status = "Cancelled";
+              if (sql.includes("sync_status = 'synced'")) rows[i].sync_status = "synced";
+            } else if (table === "self_monitoring_logs") {
+              if (sql.includes("log_id = ?")) rows[i].log_id = params[0];
               if (sql.includes("sync_status = 'synced'")) rows[i].sync_status = "synced";
             } else if (table === "supplements") {
               if (sql.includes("is_completed = ?")) rows[i].is_completed = params[0];
@@ -480,6 +545,13 @@ function createWebFallbackDatabase() {
     getAllAsync: async <T>(sql: string, params: any[] = []): Promise<T[]> => {
       const table = parseTableName(sql);
       const rows = await getTable(table);
+      if (table === "sync_queue" && sql.toLowerCase().includes("status = 'pending'")) {
+        const pending = rows.filter((r) => r.status === "pending");
+        if (params.length === 0) return pending as T[];
+        return pending.filter(
+          (r) => !r.user_id || params.includes(r.user_id)
+        ) as T[];
+      }
       if (params.length > 0) {
         const filterVal = params[0];
         return rows.filter(
@@ -530,6 +602,7 @@ export async function clearAllTablesLocal(): Promise<void> {
       "chat_contacts",
       "delivery_outcomes",
       "newborn_records",
+      "self_monitoring_logs",
       "sync_queue",
     ];
 

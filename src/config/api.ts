@@ -173,6 +173,23 @@ export type AppointmentRecord = {
   appointment_type: string;
   reason?: string;
   status: string;
+  queue_number?: number | null;
+  slot_queue_number?: number | null;
+  slot_total?: number | null;
+  daily_total?: number | null;
+  daily_warning_limit?: number | null;
+};
+
+export type DailyAppointmentStatus = {
+  facility_id: string;
+  date: string;
+  time: string | null;
+  total_scheduled_today: number;
+  daily_warning_limit: number;
+  is_warning_reached: boolean;
+  next_daily_queue_number: number;
+  slot_scheduled_count: number;
+  next_slot_queue_number: number;
 };
 
 export type SupplementRecord = {
@@ -397,6 +414,26 @@ export async function getAppointmentsByUserApi(
 
   const list = data.result || data.data || data;
   return Array.isArray(list) ? list : [];
+}
+
+export async function getDailyAppointmentStatusApi(
+  facilityId: string,
+  date: string,
+  time: string | undefined,
+  token: string
+): Promise<DailyAppointmentStatus | null> {
+  try {
+    const params = new URLSearchParams({ facility_id: facilityId, date });
+    if (time) params.set("time", time);
+    const response = await fetch(`${API_BASE_URL}/api/v1/appointment/daily-status?${params.toString()}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!response.ok) return null;
+    const data = await response.json();
+    return data?.data || data || null;
+  } catch {
+    return null;
+  }
 }
 
 export async function createAppointmentApi(
@@ -1120,3 +1157,94 @@ export async function getStaffScheduleApi(
   return null;
 }
 
+
+
+export type SelfMonitoringLogRecord = {
+  log_id: string;
+  mother_id?: string;
+  pregnancy_id?: string | null;
+  recorded_date: string;
+  period: "morning" | "evening";
+  bp_systolic: number;
+  bp_diastolic: number;
+  pulse_rate_bpm?: number | null;
+  weight_kg?: number | string | null;
+  temperature_celsius?: number | string | null;
+  fetal_movement_count?: number | null;
+  symptoms?: string | null;
+  notes?: string | null;
+  sync_status?: string;
+  created_at?: string;
+  updated_at?: string;
+};
+
+export type CreateSelfMonitoringPayload = {
+  recorded_date?: string;
+  period: "morning" | "evening";
+  bp_systolic: number;
+  bp_diastolic: number;
+  pulse_rate_bpm?: number | null;
+  weight_kg?: number | null;
+  temperature_celsius?: number | null;
+  fetal_movement_count?: number | null;
+  symptoms?: string | null;
+  notes?: string | null;
+};
+
+export async function getMySelfMonitoringLogsApi(
+  token: string
+): Promise<SelfMonitoringLogRecord[]> {
+  const response = await fetch(`${API_BASE_URL}/api/v1/self-monitoring/me`, {
+    method: "GET",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+  });
+
+  const data = await response.json();
+  if (!response.ok) {
+    throw new Error(data.error || data.message || "Failed to load self-monitoring logs");
+  }
+
+  return Array.isArray(data?.data) ? data.data : [];
+}
+
+export async function createSelfMonitoringLogApi(
+  payload: CreateSelfMonitoringPayload,
+  token: string
+): Promise<SelfMonitoringLogRecord> {
+  const response = await fetch(`${API_BASE_URL}/api/v1/self-monitoring`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  });
+
+  const data = await response.json();
+  if (!response.ok) {
+    throw new Error(data.error || data.message || "Failed to save vital log");
+  }
+
+  return data.data;
+}
+
+export async function deleteSelfMonitoringLogApi(
+  logId: string,
+  token: string
+): Promise<void> {
+  const response = await fetch(`${API_BASE_URL}/api/v1/self-monitoring/${encodeURIComponent(logId)}`, {
+    method: "DELETE",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+  });
+
+  if (!response.ok && response.status !== 404) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || data.message || "Failed to delete vital log");
+  }
+}
