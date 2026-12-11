@@ -50,18 +50,25 @@ export function AnimatedTabBar({ state, descriptors, navigation }: any) {
 
   const visibleRoutes = state.routes.filter((route: any) => {
     const { options } = descriptors[route.key] || {};
-    return options?.href !== null && (route.name === "index" || route.name === "records");
+    return options?.href !== null && (route.name === "index" || route.name === "monitoring" || route.name === "records");
   });
 
-  const currentTab = state.routes[state.index]?.name === "records" ? "records" : "index";
+  const activeRouteName = state.routes[state.index]?.name;
+  const currentTab =
+    activeRouteName === "records"
+      ? "records"
+      : activeRouteName === "monitoring"
+        ? "monitoring"
+        : "index";
   const activeIndex = Math.max(0, visibleRoutes.findIndex((route: any) => route.name === currentTab));
+  const tabCount = Math.max(1, visibleRoutes.length);
 
   useEffect(() => {
     activePosition.value = withTiming(activeIndex, { duration: 200 });
   }, [activeIndex, activePosition]);
 
   const indicatorStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: activePosition.value * Math.max(0, (barWidth - 18) / 2) }],
+    transform: [{ translateX: activePosition.value * Math.max(0, (barWidth - 18) / tabCount) }],
   }));
 
   return (
@@ -94,7 +101,7 @@ export function AnimatedTabBar({ state, descriptors, navigation }: any) {
           {
             position: "absolute",
             left: 9,
-            width: Math.max(0, (barWidth - 18) / 2),
+            width: Math.max(0, (barWidth - 18) / tabCount),
             height: TAB_ITEM_SIZE,
             borderRadius: 999,
             backgroundColor: "#f5f5f5",
@@ -116,7 +123,13 @@ export function AnimatedTabBar({ state, descriptors, navigation }: any) {
             if (navigation?.navigate) {
               navigation.navigate(route.name);
             } else {
-              router.navigate(route.name === "records" ? "/(tabs)/records" : "/(tabs)");
+              router.navigate(
+                (route.name === "records"
+                  ? "/(tabs)/records"
+                  : route.name === "monitoring"
+                    ? "/(tabs)/monitoring"
+                    : "/(tabs)") as never
+              );
             }
           }
         };

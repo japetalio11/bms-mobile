@@ -102,8 +102,11 @@ export async function triggerOutboxSync(
         delete cleanPayload.fileSizeBytes;
         delete cleanPayload.fileName;
         delete cleanPayload.mimeType;
-        const tempId = cleanPayload.temp_id || cleanPayload.appointment_id || cleanPayload.screening_id;
+        const tempId = cleanPayload.temp_id || cleanPayload.appointment_id || cleanPayload.screening_id || cleanPayload.log_id;
         delete cleanPayload.temp_id;
+        if (item.action_type === "CREATE_SELF_MONITORING") {
+          delete cleanPayload.log_id;
+        }
 
         const isDeleteAction = item.method.toUpperCase() === "DELETE";
         const requestOptions: RequestInit = {
@@ -319,6 +322,22 @@ async function updateLocalRecordSynced(
         );
       }
       return payload.user_id;
+    }
+  } else if (actionType === "CREATE_SELF_MONITORING") {
+    const serverLogId = responseData?.data?.log_id || responseData?.log_id;
+    const lookupId = tempId || payload.log_id;
+    if (serverLogId && lookupId) {
+      await db.runAsync(
+        `UPDATE self_monitoring_logs SET log_id = ?, sync_status = 'synced', updated_at = ? WHERE log_id = ?`,
+        [serverLogId, now, lookupId]
+      );
+      return serverLogId;
+    }
+  } else if (actionType === "DELETE_SELF_MONITORING") {
+    const logId = payload.log_id || tempId;
+    if (logId) {
+      await db.runAsync(`DELETE FROM self_monitoring_logs WHERE log_id = ?`, [logId]);
+      return logId;
     }
   } else if (actionType === "MARK_NOTIFICATION_READ") {
     const notifId = payload.notification_id || tempId;
